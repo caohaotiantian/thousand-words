@@ -1,22 +1,28 @@
 'use client';
 
-import { type ReactElement } from 'react';
+import { useState, type ReactElement } from 'react';
 import { CodeFallback } from './CodeFallback';
+import { DrawioFrame } from './DrawioFrame';
 import { chooseEditor } from '@/lib/router';
 import { DEFAULT_REGISTRY, type ConverterRegistry, type DiagramType } from '@/lib/converters/registry';
 
 /**
- * Editor router (design §K3, acceptance A12).
+ * Editor router (design §K3, acceptance A12, Phase 6 D6/§K2/R1).
  *
  * Dispatches to either:
- *  - the draw.io canvas (placeholder iframe shell in Phase 5; the real
- *    `DrawioFrame` lands in Phase 6), or
- *  - the `CodeFallback` code editor (chart-like types, unknown types, or
- *    graph-like types whose converter has not yet shipped).
+ *  - the draw.io canvas (real `DrawioFrame` from Phase 6), or
+ *  - the `CodeFallback` code editor (chart-like types, unknown types,
+ *    graph-like types whose converter has not yet shipped, or the R1
+ *    fallback when the draw.io iframe fails to init in 10s).
  *
  * The `registry` prop defaults to `DEFAULT_REGISTRY`; tests inject a
  * fixture registry to vary the implemented set without mutating the
  * runtime singleton.
+ *
+ * `onDrawioXml` is invoked with the full `<mxfile>` payload every time
+ * draw.io reports a save or autosave. Callers persist it however they
+ * like. A no-op default is provided so unit tests that don't care about
+ * persistence don't need to pass the prop.
  *
  * `diagramType` is typed as `string` (not the strict `DiagramType`
  * union) so callers — and tests — can pass unknown tokens like
@@ -29,6 +35,7 @@ export interface RouterProps {
   diagramType: string;
   mermaid: string;
   onMermaidChange: (m: string) => void;
+  onDrawioXml?: (xml: string) => void;
   registry?: ConverterRegistry;
 }
 
@@ -36,30 +43,38 @@ export function Router({
   diagramType,
   mermaid,
   onMermaidChange,
+  onDrawioXml,
   registry = DEFAULT_REGISTRY,
 }: RouterProps): ReactElement {
+  // R1 fallback latch: once the draw.io iframe times out, the user stays in
+  // code mode for the lifetime of this Router instance.
+  const [drawioTimedOut, setDrawioTimedOut] = useState(false);
+
   // `chooseEditor` typechecks against `DiagramType`; the routing logic
   // itself is data-driven (Set membership), so an off-union string
   // simply falls through to the `code` branch. The cast is the seam
   // between the loose component prop and the strict router signature.
   const editor = chooseEditor(diagramType as DiagramType, registry);
 
-  if (editor === 'canvas') {
+  if (editor === 'canvas' && !drawioTimedOut) {
     const { xml } = registry.getConverter(diagramType as DiagramType).mermaidToDrawio(mermaid);
-    // Placeholder iframe shell. Phase 6 replaces this with the real
-    // `DrawioFrame` component (which will consume `xml` via postMessage
-    // rather than as a `data-` attribute).
     return (
-      <iframe
-        data-testid="drawio-frame"
-        src="https://embed.diagrams.net/?embed=1&proto=json"
-        data-xml={xml}
-        title="draw.io editor"
+      <DrawioFrame
+        xml={xml}
+        onSave={(saved) => onDrawioXml?.(saved)}
+        onTimeout={() => setDrawioTimedOut(true)}
       />
     );
   }
 
   return (
-    <CodeFallback mermaid={mermaid} onChange={onMermaidChange} diagramType={diagramType} />
+    <div className="flex flex-col gap-2">
+      {drawioTimedOut ? (
+        <div role="alert" data-testid="drawio-timeout-banner">
+          draw.io editor unavailable; using code editor
+        </div>
+      ) : null}
+      <CodeFallback mermaid={mermaid} onChange={onMermaidChange} diagramType={diagramType} />
+    </div>
   );
 }

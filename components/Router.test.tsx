@@ -4,8 +4,11 @@
  * Constructs a fixture registry with only `flowchart` implemented and a
  * stub converter, then asserts:
  *  - Canvas path: `Router diagramType='flowchart'` renders an
- *    `iframe[src*='embed.diagrams.net']` whose `data-xml` attribute
- *    equals the XML returned by the stub converter.
+ *    `iframe[src*='embed.diagrams.net']` and, on the iframe's `init`
+ *    handshake, the host posts back a `load` action carrying the XML
+ *    returned by the stub converter. (Phase 5 originally checked a
+ *    placeholder `data-xml` attribute; Phase 6 swaps in the real
+ *    DrawioFrame which exchanges XML via postMessage per design §K2 T2.)
  *  - Pending-converter fallback: `Router diagramType='mindmap'` (graph-like
  *    but not implemented in the fixture) renders the CodeFallback path
  *    (no iframe).
@@ -14,7 +17,7 @@
  * via the Router's `registry` prop.
  */
 import { describe, expect, it, vi } from 'vitest';
-import { render, cleanup } from '@testing-library/react';
+import { act, render, cleanup } from '@testing-library/react';
 import { Router } from './Router';
 import type { Converter, ConverterRegistry, DiagramType } from '@/lib/converters/registry';
 
@@ -48,10 +51,30 @@ describe('Router (A12)', () => {
       />,
     );
 
-    const iframe = container.querySelector("iframe[src*='embed.diagrams.net']");
+    const iframe = container.querySelector<HTMLIFrameElement>(
+      "iframe[src*='embed.diagrams.net']",
+    );
     expect(iframe).not.toBeNull();
-    expect(iframe?.getAttribute('data-xml')).toBe(STUB_XML);
     expect(container.querySelector("textarea[data-testid='mermaid-code']")).toBeNull();
+
+    // The converter's XML now travels via postMessage rather than a
+    // `data-xml` attribute. Drive an `init` handshake from the embed
+    // origin and assert the host posts back a `load` containing STUB_XML.
+    const cw = iframe?.contentWindow ?? null;
+    if (cw === null) throw new Error('iframe.contentWindow is null in jsdom');
+    const postSpy = vi.spyOn(cw, 'postMessage');
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          data: { event: 'init' },
+          origin: 'https://embed.diagrams.net',
+        }),
+      );
+    });
+    expect(postSpy).toHaveBeenCalledTimes(1);
+    const [payload] = postSpy.mock.calls[0] as [unknown, string];
+    const decoded = typeof payload === 'string' ? (JSON.parse(payload) as unknown) : payload;
+    expect(decoded).toEqual({ action: 'load', xml: STUB_XML, autosave: 1 });
 
     cleanup();
   });
