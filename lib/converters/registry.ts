@@ -103,6 +103,7 @@ import * as erDiagram from './erDiagram/index';
 import * as c4 from './c4/index';
 import * as mindmap from './mindmap/index';
 import * as gitGraph from './gitGraph/index';
+import * as blockBeta from './block-beta/index';
 
 interface ConverterModule {
   SUPPORTED_TYPES: ReadonlyArray<DiagramType>;
@@ -118,6 +119,7 @@ const MODULES: ReadonlyArray<ConverterModule> = [
   c4,
   mindmap,
   gitGraph,
+  blockBeta,
 ];
 
 function buildDefaultRegistry(): ConverterRegistry {

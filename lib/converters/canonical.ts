@@ -388,6 +388,9 @@ export function canonicalize(mermaid: string): string {
   if (lines.length > 0 && lines[0] === 'gitGraph') {
     return canonicalizeGitGraph(lines);
   }
+  if (lines.length > 0 && lines[0] === 'block-beta') {
+    return canonicalizeBlockBeta(lines);
+  }
 
   // Step 2b: rewrite in-arrow labelled edges to the pipe-after form so
   // every labelled edge has the same surface syntax.
@@ -1503,4 +1506,185 @@ function parseGitGraphCommitClauses(rest: string): {
     break;
   }
   return { id, tag };
+}
+
+// ─── block-beta canonical branch ────────────────────────────────────────────
+
+/**
+ * block-beta canonical form (design §K3a block-beta row, §A6).
+ *
+ * Goals (per Phase 17 directive):
+ *  - Preserve the `columns N` directive verbatim — column count is
+ *    semantically meaningful for grid layout.
+ *  - Preserve source order of block-declaration rows (each row's
+ *    vertical position is meaningful) AND within-row block order (each
+ *    column slot is meaningful).
+ *  - Preserve nested `block:id ... end` contents in source order
+ *    (rows inside a container carry the same row-position semantics).
+ *  - Preserve arrow (`A --> B`) lines in source order — they are
+ *    directional facts.
+ *  - Trim whitespace, drop blank lines and `%%` comment lines (already
+ *    done by the caller before dispatch).
+ *  - Remap block identifiers A, B, C, ... by alphabetical first-
+ *    occurrence so graph-isomorphic diagrams with renamed blocks
+ *    canonicalize equal. Identifiers in block-beta are user-defined
+ *    labels with no semantic role beyond cross-reference from arrows.
+ *  - Drop `["label"]` decorations when the label matches the id and
+ *    keep them otherwise so two surface forms that mean the same thing
+ *    converge.
+ *
+ * Implementation: walk lines, scope-aware (track `block:id` / `end`
+ * pairs), collect ids in first-occurrence order, remap, re-emit.
+ */
+function canonicalizeBlockBeta(lines: string[]): string {
+  // First pass: collect all bare identifiers (block ids, arrow
+  // endpoints, container ids). Reserved words skipped.
+  const blockBetaReserved = new Set<string>(['block-beta', 'columns', 'block', 'end', 'space']);
+  const collected: string[] = [];
+  const seen = new Set<string>();
+
+  function recordId(tok: string): void {
+    if (blockBetaReserved.has(tok)) return;
+    if (/^[0-9]+$/.test(tok)) return; // colspan numbers
+    if (seen.has(tok)) return;
+    seen.add(tok);
+    collected.push(tok);
+  }
+
+  /**
+   * Strip `["..."]` regions so internal label text doesn't pollute
+   * identifier collection. We also strip `[bare label]` (no quotes).
+   */
+  function stripLabelRegions(line: string): string {
+    return line.replace(/\[[^\]]*\]/g, ' ');
+  }
+
+  for (const line of lines) {
+    if (line === 'block-beta') continue;
+    if (/^columns\s+\d+/.test(line)) continue;
+    if (line === 'end') continue;
+    // `block:id`
+    const cm = /^block:([A-Za-z0-9_-]+)/.exec(line);
+    if (cm) {
+      recordId(cm[1]);
+      continue;
+    }
+    // Arrow line.
+    const am = /^([A-Za-z0-9_-]+)\s*-->\s*(?:\|[^|]*\|\s*)?([A-Za-z0-9_-]+)/.exec(line);
+    if (am) {
+      recordId(am[1]);
+      recordId(am[2]);
+      continue;
+    }
+    // Block declaration line (one or more blocks). Tokenise by
+    // whitespace AFTER stripping bracket regions.
+    const stripped = stripLabelRegions(line);
+    const tokens = stripped.split(/\s+/).filter((t) => t.length > 0);
+    for (const tok of tokens) {
+      // Strip optional `:N` colspan suffix.
+      const bareId = tok.split(':')[0];
+      recordId(bareId);
+    }
+  }
+
+  // Build remap: A, B, C, ... in collection order.
+  const map = new Map<string, string>();
+  collected.forEach((tok, idx) => map.set(tok, nthIdentifier(idx)));
+
+  function remap(tok: string): string {
+    return map.get(tok) ?? tok;
+  }
+
+  // Second pass: re-emit lines with remapped ids and normalised forms.
+  const out: string[] = ['block-beta'];
+  for (const line of lines) {
+    if (line === 'block-beta') continue;
+
+    // columns N directive — preserved verbatim (count is meaningful).
+    const colMatch = /^columns\s+(\d+)\s*$/.exec(line);
+    if (colMatch) {
+      out.push(`columns ${colMatch[1]}`);
+      continue;
+    }
+
+    // `end` closes a container.
+    if (line === 'end') {
+      out.push('end');
+      continue;
+    }
+
+    // `block:id` opens a container.
+    const cm = /^block:([A-Za-z0-9_-]+)\s*$/.exec(line);
+    if (cm) {
+      out.push(`block:${remap(cm[1])}`);
+      continue;
+    }
+
+    // Arrow line `A --> B` or `A -->|label| B`.
+    const am = /^([A-Za-z0-9_-]+)\s*-->\s*(?:\|([^|]*)\|\s*)?([A-Za-z0-9_-]+)\s*$/.exec(line);
+    if (am) {
+      const src = remap(am[1]);
+      const tgt = remap(am[3]);
+      const label = am[2];
+      if (label !== undefined && label.length > 0) {
+        out.push(`${src} -->|${label}| ${tgt}`);
+      } else {
+        out.push(`${src} --> ${tgt}`);
+      }
+      continue;
+    }
+
+    // Block declaration line — tokenise into block tokens.
+    const tokenParts: string[] = [];
+    let i = 0;
+    while (i < line.length) {
+      while (i < line.length && /\s/.test(line[i])) i++;
+      if (i >= line.length) break;
+      // Identifier.
+      const idStart = i;
+      while (i < line.length && /[A-Za-z0-9_-]/.test(line[i])) i++;
+      if (i === idStart) {
+        // Unknown char — drop the rest of the line.
+        break;
+      }
+      const id = line.slice(idStart, i);
+      let label: string | null = null;
+      let explicitLabel = false;
+      let colspan = 1;
+      // Optional `[...]` label.
+      if (i < line.length && line[i] === '[') {
+        const close = line.indexOf(']', i + 1);
+        if (close === -1) break;
+        let inner = line.slice(i + 1, close).trim();
+        if (inner.startsWith('"') && inner.endsWith('"') && inner.length >= 2) {
+          inner = inner.slice(1, -1);
+        }
+        label = inner;
+        explicitLabel = true;
+        i = close + 1;
+      }
+      // Optional `:N` colspan.
+      if (i < line.length && line[i] === ':') {
+        const numStart = i + 1;
+        let j = numStart;
+        while (j < line.length && /[0-9]/.test(line[j])) j++;
+        if (j > numStart) {
+          colspan = Number(line.slice(numStart, j));
+          i = j;
+        }
+      }
+      // Re-emit token: id["label"]? (when explicit and label !== id) :N (when >1).
+      const remappedId = id === 'space' ? 'space' : remap(id);
+      let tok = remappedId;
+      if (explicitLabel && label !== null && label !== id) {
+        tok = `${remappedId}["${label}"]`;
+      }
+      if (colspan > 1) tok = `${tok}:${colspan}`;
+      tokenParts.push(tok);
+    }
+    if (tokenParts.length > 0) {
+      out.push(tokenParts.join(' '));
+    }
+  }
+  return out.join('\n');
 }
