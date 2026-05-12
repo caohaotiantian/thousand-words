@@ -74,8 +74,9 @@ describe('converter registry', () => {
     const expected = await discoverSupportedTypes();
     // Phase 7: `flowchart/` registers both `flowchart` and `graph`.
     // Phase 10: `sequenceDiagram/` registers `sequenceDiagram`.
+    // Phase 11: `classDiagram/` registers `classDiagram`.
     expect(expected).toEqual(
-      new Set<DiagramType>(['flowchart', 'graph', 'sequenceDiagram']),
+      new Set<DiagramType>(['flowchart', 'graph', 'sequenceDiagram', 'classDiagram']),
     );
     expect(DEFAULT_REGISTRY.implemented).toEqual(expected);
   });

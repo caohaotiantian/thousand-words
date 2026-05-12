@@ -97,13 +97,14 @@ export interface ConverterRegistry {
  */
 import * as flowchart from './flowchart/index';
 import * as sequenceDiagram from './sequenceDiagram/index';
+import * as classDiagram from './classDiagram/index';
 
 interface ConverterModule {
   SUPPORTED_TYPES: ReadonlyArray<DiagramType>;
   CONVERTER: Converter;
 }
 
-const MODULES: ReadonlyArray<ConverterModule> = [flowchart, sequenceDiagram];
+const MODULES: ReadonlyArray<ConverterModule> = [flowchart, sequenceDiagram, classDiagram];
 
 function buildDefaultRegistry(): ConverterRegistry {
   const implemented = new Set<DiagramType>();

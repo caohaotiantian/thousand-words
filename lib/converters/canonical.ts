@@ -342,9 +342,14 @@ export function canonicalize(mermaid: string): string {
   // Diagram-type dispatch: the first non-blank line declares the
   // Mermaid type. sequenceDiagram has its own canonical-form rules
   // (message ordering is semantic and MUST NOT be reordered);
-  // other types use the flowchart-style canonical pipeline.
+  // classDiagram has its own rules (class declarations are unordered,
+  // members within a class are unordered, relations preserve source
+  // order); other types use the flowchart-style canonical pipeline.
   if (lines.length > 0 && lines[0] === 'sequenceDiagram') {
     return canonicalizeSequenceDiagram(lines);
+  }
+  if (lines.length > 0 && lines[0] === 'classDiagram') {
+    return canonicalizeClassDiagram(lines);
   }
 
   // Step 2b: rewrite in-arrow labelled edges to the pipe-after form so
@@ -451,4 +456,192 @@ function normaliseSequenceMessageLine(line: string): string {
   const [, src, arrow, tgt, rawLabel] = m;
   const label = (rawLabel ?? '').trim();
   return label.length > 0 ? `${src}${arrow}${tgt}: ${label}` : `${src}${arrow}${tgt}`;
+}
+
+// ─── classDiagram canonical branch ──────────────────────────────────────────
+
+/**
+ * classDiagram canonical form. Goals:
+ *  - Sort class declarations alphabetically (post-remap) — Mermaid
+ *    classes can be declared in any order without changing meaning.
+ *  - Sort member lines inside each class — Mermaid does not impose
+ *    member ordering.
+ *  - Preserve relation lines in source order — they're directional
+ *    facts and sorting them would obscure user intent, even though
+ *    reordering them does not change diagram meaning.
+ *  - Remap class identifiers A, B, C, ... by first-occurrence order
+ *    (after sorting class declarations) so graph-isomorphic diagrams
+ *    with different class names canonicalize equal.
+ *
+ * The implementation tokenises lines into class blocks and relation
+ * lines, then runs the pipeline (sort → remap → sort) analogous to the
+ * flowchart pass. Members inside a class block are trimmed and sorted
+ * verbatim; their bodies are not re-parsed (so a stray `+` vs ` +`
+ * member tokens collapse via the per-line trim from step 1).
+ */
+interface ClassBlock {
+  /** Raw class identifier as written, including any `~T~`. */
+  id: string;
+  /** Stereotype string without `<<>>`, or null. */
+  stereotype: string | null;
+  /** Trimmed member lines. */
+  members: string[];
+}
+
+const CLASS_DECL_RE = /^class\s+([A-Za-z_][A-Za-z0-9_]*(?:~[^~]+~)?)\s*(?:\{(.*)\})?\s*$/;
+const CLASS_DECL_OPEN_RE = /^class\s+([A-Za-z_][A-Za-z0-9_]*(?:~[^~]+~)?)\s*\{\s*$/;
+const RELATION_RE =
+  /^([A-Za-z_][A-Za-z0-9_]*(?:~[^~]+~)?)\s*(<\|--|\*--|o--|-->)\s*([A-Za-z_][A-Za-z0-9_]*(?:~[^~]+~)?)\s*(?::\s*(.*))?$/;
+
+function parseClassBlocksAndRelations(
+  lines: string[],
+): { blocks: ClassBlock[]; relations: string[] } {
+  const blocks: ClassBlock[] = [];
+  const blockById = new Map<string, ClassBlock>();
+  const relations: string[] = [];
+
+  function getOrCreateBlock(id: string): ClassBlock {
+    const existing = blockById.get(id);
+    if (existing) return existing;
+    const b: ClassBlock = { id, stereotype: null, members: [] };
+    blockById.set(id, b);
+    blocks.push(b);
+    return b;
+  }
+
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    i++;
+    if (line === 'classDiagram') continue;
+
+    // Class declaration — single-line with optional inline body.
+    const decl = CLASS_DECL_RE.exec(line);
+    if (decl) {
+      const id = decl[1];
+      const inline = decl[2] ?? '';
+      const block = getOrCreateBlock(id);
+      const parts = inline
+        .split(';')
+        .map((s) => s.trim())
+        .filter((s) => s.length > 0);
+      for (const p of parts) {
+        const st = /^<<\s*([^<>]+?)\s*>>$/.exec(p);
+        if (st) {
+          block.stereotype = st[1].trim();
+        } else {
+          block.members.push(p);
+        }
+      }
+      continue;
+    }
+
+    // Class block open `class Foo {` — consume members until `}`.
+    const open = CLASS_DECL_OPEN_RE.exec(line);
+    if (open) {
+      const block = getOrCreateBlock(open[1]);
+      while (i < lines.length && lines[i] !== '}') {
+        const inner = lines[i];
+        i++;
+        const st = /^<<\s*([^<>]+?)\s*>>$/.exec(inner);
+        if (st) {
+          block.stereotype = st[1].trim();
+        } else {
+          block.members.push(inner);
+        }
+      }
+      if (i < lines.length && lines[i] === '}') i++;
+      continue;
+    }
+
+    // Relation.
+    const rel = RELATION_RE.exec(line);
+    if (rel) {
+      const [, left, arrow, right] = rel;
+      // Auto-declare endpoints as bare classes so they participate in
+      // identifier remapping below.
+      getOrCreateBlock(left);
+      getOrCreateBlock(right);
+      relations.push(`${left} ${arrow} ${right}`);
+      continue;
+    }
+
+    // Other lines (style, click, etc.) preserved verbatim in their own
+    // synthetic block list — keep them at the end so they don't disturb
+    // class/member ordering.
+    relations.push(line);
+  }
+
+  return { blocks, relations };
+}
+
+/**
+ * Build an identifier remap (Mermaid id → `A`, `B`, ...). Order is the
+ * alphabetical sort of the original ids so two graph-isomorphic
+ * classDiagrams (modulo class names) canonicalize identically.
+ */
+function buildClassIdMap(blocks: ClassBlock[]): Map<string, string> {
+  const ids = blocks.map((b) => b.id).slice();
+  ids.sort();
+  const map = new Map<string, string>();
+  ids.forEach((id, i) => map.set(id, nthIdentifier(i)));
+  return map;
+}
+
+/** Apply id remap to a member line. We only remap bare identifier tokens
+ * that match a class id verbatim. Generics like `add(item: T)` remain
+ * untouched because `T` is not a registered class. */
+function remapMemberLine(line: string, map: Map<string, string>): string {
+  return line.replace(/\b([A-Za-z_][A-Za-z0-9_]*)\b/g, (tok) => map.get(tok) ?? tok);
+}
+
+/** Apply id remap to a relation line. */
+function remapRelationLine(line: string, map: Map<string, string>): string {
+  const rel = RELATION_RE.exec(line);
+  if (!rel) return line;
+  const [, left, arrow, right] = rel;
+  const l = map.get(left) ?? left;
+  const r = map.get(right) ?? right;
+  return `${l} ${arrow} ${r}`;
+}
+
+function canonicalizeClassDiagram(lines: string[]): string {
+  const { blocks, relations } = parseClassBlocksAndRelations(lines);
+
+  // Sort members inside each class (pre-remap; member sort is by raw
+  // text and is independent of class id remapping).
+  for (const b of blocks) {
+    b.members = [...b.members].map((m) => m.trim()).sort();
+  }
+
+  // Remap class identifiers (alphabetical by original id).
+  const idMap = buildClassIdMap(blocks);
+
+  // Apply remap.
+  const remappedBlocks: ClassBlock[] = blocks.map((b) => ({
+    id: idMap.get(b.id) ?? b.id,
+    stereotype: b.stereotype,
+    members: b.members.map((m) => remapMemberLine(m, idMap)),
+  }));
+  const remappedRelations = relations.map((r) => remapRelationLine(r, idMap));
+
+  // Sort class blocks by their (remapped) id so structurally-identical
+  // diagrams converge regardless of source order.
+  remappedBlocks.sort((a, b) => a.id.localeCompare(b.id));
+
+  // Emit canonical text.
+  const out: string[] = ['classDiagram'];
+  for (const b of remappedBlocks) {
+    if (b.stereotype === null && b.members.length === 0) {
+      out.push(`class ${b.id}`);
+      continue;
+    }
+    out.push(`class ${b.id} {`);
+    if (b.stereotype !== null) out.push(`<<${b.stereotype}>>`);
+    for (const m of b.members) out.push(m);
+    out.push('}');
+  }
+  for (const r of remappedRelations) out.push(r);
+
+  return out.join('\n');
 }

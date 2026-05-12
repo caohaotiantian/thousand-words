@@ -1,0 +1,11 @@
+classDiagram
+class Account {
+  +String owner
+  -double balance
+  #String currency
+  ~int internalId
+  +deposit(amount)
+  -recompute()
+  #audit()
+  ~touch()
+}
