@@ -1,10 +1,13 @@
 # Design: thousand-words
 
 Slug: `thousand-words`
-Status: approved (round 5 pass)
+Status: closed
+Closing-commit: pending-final-commit
+Closed-on: 2026-05-12
+Deferred: none
 Owner: caohaotiantian@gmail.com
 Created: 2026-05-12
-Updated: 2026-05-12 (round 5)
+Updated: 2026-05-12 (closeout)
 
 > **Naming**: this document uses "draw.io" consistently to refer to the
 > diagrams.net editor. The hosted iframe URL `embed.diagrams.net` and the
@@ -30,30 +33,30 @@ re-typing labels, and producing inconsistent diagram styles across teams.
 
 ## 2. Deliverables
 
-- [ ] D1. Next.js 15 (App Router) + TypeScript web app, runnable via
+- [x] D1. Next.js 15 (App Router) + TypeScript web app, runnable via
       `npm run dev`.
-- [ ] D2. Input panel: prompt textarea, file upload (`.pdf`, `.md`, `.txt`),
+- [x] D2. Input panel: prompt textarea, file upload (`.pdf`, `.md`, `.txt`),
       paste textarea, URL list (one URL per line). Reference docs are
       extracted to text before AI invocation.
-- [ ] D3. Provider config UI: store one of `{anthropic, openai}` style
+- [x] D3. Provider config UI: store one of `{anthropic, openai}` style
       endpoint config in browser localStorage (base URL, API key, model
       name). No server-side storage of keys.
-- [ ] D4. AI client that POSTs to the configured provider from the browser
+- [x] D4. AI client that POSTs to the configured provider from the browser
       (literal request/response shapes pinned in K4), parses the response,
       and returns the Mermaid text plus the AI-chosen diagram type.
-- [ ] D5. Mermaid → draw.io XML converter, one module per **graph-like**
+- [x] D5. Mermaid → draw.io XML converter, one module per **graph-like**
       Mermaid type listed in §K3 table T1. Each module exports
       `mermaidToDrawio(text: string): { xml: string; notes: string[] }`.
-- [ ] D6. Embedded draw.io editor at `https://embed.diagrams.net`, loaded
+- [x] D6. Embedded draw.io editor at `https://embed.diagrams.net`, loaded
       via iframe with the `proto=json` postMessage protocol. App drives
       `load`, `merge`, `save`, `export` actions (event vocabulary fully
       pinned in K2 table T2).
-- [ ] D7. draw.io XML → Mermaid converter, paired with each D5 module.
+- [x] D7. draw.io XML → Mermaid converter, paired with each D5 module.
       Exports `drawioToMermaid(xml: string, type: DiagramType):
       { text: string; notes: string[] }`. `DiagramType` is the union
       defined in D17's registry module; chart-like types passed here
       are a programming error (callers route via `chooseEditor`).
-- [ ] D8. Export actions:
+- [x] D8. Export actions:
       - "Download SVG" → for graph-like types when the draw.io iframe
         is healthy, triggers draw.io `export {format: 'xmlsvg'}`. For
         chart-like types AND for graph-like types in the R1 fallback
@@ -65,27 +68,27 @@ re-typing labels, and producing inconsistent diagram styles across teams.
         code-editor text.
       - Filename uses user-entered slug with timestamp default
         `tw-YYYYMMDD-HHmm` (see §K8).
-- [ ] D9. Chart-like fallback editor: when the AI returns a chart-like
+- [x] D9. Chart-like fallback editor: when the AI returns a chart-like
       Mermaid type (table T1 column 2), hide the draw.io iframe and show a
       Mermaid code editor on the left + live SVG preview on the right
       (rendered via `mermaid` npm package). SVG export still works via the
       mermaid-render path; Mermaid export is the same text.
-- [ ] D10. localStorage persistence with debounced autosave: write
+- [x] D10. localStorage persistence with debounced autosave: write
       `tw:current` on every input change (350ms debounce) and on every
       draw.io `save`/`autosave` event. Schema versioned with `__v: 1`.
       See K6.
-- [ ] D11. `/api/fetch-url` Next.js route that fetches a URL
+- [x] D11. `/api/fetch-url` Next.js route that fetches a URL
       server-side and extracts text per the content-type dispatch
       policy in §K5b, returns `{ url, title, text }`. Used to bypass
       browser CORS.
-- [ ] D12. Unit + component tests under vitest meeting acceptance
+- [x] D12. Unit + component tests under vitest meeting acceptance
       thresholds in §7.
-- [ ] D13. `README.md` with run instructions and the trust-model note
+- [x] D13. `README.md` with run instructions and the trust-model note
       about API-key storage in localStorage.
-- [ ] D14. Conversion-notes panel: each converter run produces a
+- [x] D14. Conversion-notes panel: each converter run produces a
       `notes: string[]` of unsupported constructs / fallbacks. The UI
       surfaces these in a collapsible panel above the export buttons.
-- [ ] D15. `architecture-beta` static icon set: bundle the exact icons
+- [x] D15. `architecture-beta` static icon set: bundle the exact icons
       enumerated by `lib/converters/architecture-beta/icons.ts` (≤30
       SVG assets) under `public/icons/`. The enumerated set must cover
       every icon used in the A5 architecture-beta fixtures plus the
@@ -93,14 +96,14 @@ re-typing labels, and producing inconsistent diagram styles across teams.
       examples (`server`, `database`, `disk`, `cloud`, `internet`).
       Unknown icon names fall back to a generic rectangle and emit a
       `notes[]` entry.
-- [ ] D16. Production CSP headers configured in `next.config.ts` via
+- [x] D16. Production CSP headers configured in `next.config.ts` via
       the `headers()` async export: `script-src 'self'`,
       `worker-src 'self' blob:`, `frame-src https://embed.diagrams.net`,
       `connect-src 'self' https://api.anthropic.com https://api.openai.com
       *.anthropic.com *.openai.com` plus any user-configured
       `baseUrl` allowed at runtime via a `meta http-equiv` injection
       from the page when the config is loaded.
-- [ ] D17. Converter registry `lib/converters/registry.ts` exporting:
+- [x] D17. Converter registry `lib/converters/registry.ts` exporting:
       - `DiagramType` — the discriminated union of all Mermaid type
         tokens listed in K3 Table T1.
       - `Converter` — type alias `{ mermaidToDrawio: (text: string)

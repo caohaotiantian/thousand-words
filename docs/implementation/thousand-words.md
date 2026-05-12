@@ -1,13 +1,14 @@
 # Implementation: thousand-words
 
 Slug: `thousand-words`
-Status: draft (round 3)
+Status: closed
+Closing-commit: pending-final-commit
+Closed-on: 2026-05-12
+Deferred: none
 Owner: caohaotiantian@gmail.com
 Created: 2026-05-12
-Updated: 2026-05-12 (round 3 — addresses L2-r2 severe items;
-design D17 extended with `getConverter` in `ConverterRegistry` and
-A14 reframed around `SUPPORTED_TYPES` exports)
-Tracks: `docs/design/thousand-words.md` (round 5 pass + r2/r3 patches)
+Updated: 2026-05-12 (closeout)
+Tracks: `docs/design/thousand-words.md` (closed; same closing commit)
 
 ## 1. Task Index — pointers to design
 
