@@ -84,15 +84,46 @@ export interface ConverterRegistry {
 }
 
 /**
- * Default registry — empty in Phase 5. Phase 7+ rewrites this to import
- * every `lib/converters/<folder>/index.ts` and build the aggregate.
+ * Default registry — aggregates every `lib/converters/<folder>/index.ts`
+ * that exports `SUPPORTED_TYPES` and `CONVERTER`. New per-type Phases
+ * add a static import below and append the module to `MODULES`; the
+ * rest of the aggregation is mechanical.
+ *
+ * Static imports (not dynamic) so `next build` can analyse the bundle
+ * deterministically and tree-shake unused branches. Each module's
+ * `SUPPORTED_TYPES` may declare one or more tokens (e.g. flowchart
+ * registers both `flowchart` and its alias `graph`; Phase 14's c4
+ * folder will register all five C4 variants).
  */
-export const DEFAULT_REGISTRY: ConverterRegistry = {
-  implemented: new Set<DiagramType>(),
-  getConverter: (type: DiagramType): Converter => {
-    throw new Error(`converter not implemented: ${type}`);
-  },
-};
+import * as flowchart from './flowchart/index';
+
+interface ConverterModule {
+  SUPPORTED_TYPES: ReadonlyArray<DiagramType>;
+  CONVERTER: Converter;
+}
+
+const MODULES: ReadonlyArray<ConverterModule> = [flowchart];
+
+function buildDefaultRegistry(): ConverterRegistry {
+  const implemented = new Set<DiagramType>();
+  const byType = new Map<DiagramType, Converter>();
+  for (const mod of MODULES) {
+    for (const t of mod.SUPPORTED_TYPES) {
+      implemented.add(t);
+      byType.set(t, mod.CONVERTER);
+    }
+  }
+  return {
+    implemented,
+    getConverter: (type: DiagramType): Converter => {
+      const c = byType.get(type);
+      if (!c) throw new Error(`converter not implemented: ${type}`);
+      return c;
+    },
+  };
+}
+
+export const DEFAULT_REGISTRY: ConverterRegistry = buildDefaultRegistry();
 
 /**
  * Check whether `type` has a registered converter in `reg` (or the

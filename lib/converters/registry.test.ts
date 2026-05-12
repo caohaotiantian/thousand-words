@@ -53,24 +53,28 @@ async function discoverSupportedTypes(): Promise<Set<DiagramType>> {
 
 describe('converter registry', () => {
   it('isConverterImplemented reflects the registry implemented set', () => {
-    // Default registry — Phase 5 ships empty.
-    expect(isConverterImplemented('flowchart')).toBe(false);
+    // Phase 7 ships `flowchart` (+ `graph` alias) in the default registry.
+    expect(isConverterImplemented('flowchart')).toBe(true);
+    expect(isConverterImplemented('graph')).toBe(true);
+    // `mindmap` is graph-like but its converter is not yet shipped.
+    expect(isConverterImplemented('mindmap')).toBe(false);
 
-    // Inject a fixture registry with `flowchart` implemented.
+    // Inject a fixture registry to verify the parameter override path.
     const reg = {
-      implemented: new Set<DiagramType>(['flowchart']),
+      implemented: new Set<DiagramType>(['mindmap']),
       getConverter: () => {
         throw new Error('not used in this assertion');
       },
     };
-    expect(isConverterImplemented('flowchart', reg)).toBe(true);
-    expect(isConverterImplemented('mindmap', reg)).toBe(false);
+    expect(isConverterImplemented('mindmap', reg)).toBe(true);
+    expect(isConverterImplemented('flowchart', reg)).toBe(false);
   });
 
   it('DEFAULT_REGISTRY.implemented equals the union of SUPPORTED_TYPES across subfolders', async () => {
     const expected = await discoverSupportedTypes();
-    // Phase 5: no per-type folder yet.
-    expect(expected.size).toBe(0);
+    // Phase 7: `flowchart/` is the only per-type folder; it registers
+    // both `flowchart` and `graph`.
+    expect(expected).toEqual(new Set<DiagramType>(['flowchart', 'graph']));
     expect(DEFAULT_REGISTRY.implemented).toEqual(expected);
   });
 });
