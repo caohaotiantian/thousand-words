@@ -99,6 +99,7 @@ import * as flowchart from './flowchart/index';
 import * as sequenceDiagram from './sequenceDiagram/index';
 import * as classDiagram from './classDiagram/index';
 import * as stateDiagram from './stateDiagram/index';
+import * as erDiagram from './erDiagram/index';
 
 interface ConverterModule {
   SUPPORTED_TYPES: ReadonlyArray<DiagramType>;
@@ -110,6 +111,7 @@ const MODULES: ReadonlyArray<ConverterModule> = [
   sequenceDiagram,
   classDiagram,
   stateDiagram,
+  erDiagram,
 ];
 
 function buildDefaultRegistry(): ConverterRegistry {

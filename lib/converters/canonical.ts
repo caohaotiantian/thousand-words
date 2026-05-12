@@ -359,6 +359,9 @@ export function canonicalize(mermaid: string): string {
   ) {
     return canonicalizeStateDiagram(lines);
   }
+  if (lines.length > 0 && lines[0] === 'erDiagram') {
+    return canonicalizeErDiagram(lines);
+  }
 
   // Step 2b: rewrite in-arrow labelled edges to the pipe-after form so
   // every labelled edge has the same surface syntax.
@@ -841,5 +844,175 @@ function canonicalizeStateDiagram(lines: string[]): string {
   const map = buildStateIdMap(scope);
   const out: string[] = ['stateDiagram-v2'];
   emitStateScope(scope, map, out);
+  return out.join('\n');
+}
+
+// ─── erDiagram canonical branch ─────────────────────────────────────────────
+
+/**
+ * erDiagram canonical form (design §K3a erDiagram row, §A6).
+ *
+ * Goals:
+ *  - Sort entity declaration blocks alphabetically by entity name
+ *    (post-remap) — Mermaid does not impose ordering on entity decls.
+ *  - Sort attribute lines within each entity block — Mermaid does not
+ *    impose attribute ordering.
+ *  - Preserve relationship lines in source order — each relationship is
+ *    a directional fact even though the order of two entity-pair lines
+ *    doesn't change diagram semantics; preserving source order keeps
+ *    user intent visible.
+ *  - Apply identifier remapping to entity names (A, B, C, …) by
+ *    alphabetical first-occurrence so graph-isomorphic erDiagrams with
+ *    renamed entities canonicalize equal.
+ *  - Drop comments and blank lines, trim whitespace (already done by
+ *    the caller before dispatch).
+ *
+ * Implementation: tokenize lines into entity blocks + relationship
+ * lines, then run sort → remap → sort. Attribute lines are sorted as
+ * raw strings; cardinality tokens are preserved verbatim.
+ */
+
+interface ErEntityBlock {
+  id: string;
+  /** Trimmed attribute lines, each in `<type> <name> [<key>]` form. */
+  attributes: string[];
+}
+
+interface ErRelationship {
+  left: string;
+  /** Two-char left cardinality token. */
+  leftCard: string;
+  /** `--` or `..`. */
+  lineMid: string;
+  /** Two-char right cardinality token. */
+  rightCard: string;
+  right: string;
+  /** Label after `:`, or empty string. */
+  label: string;
+}
+
+const ER_HEADER_RE = /^erDiagram\s*$/;
+const ER_ENTITY_ID = /[A-Za-z_][A-Za-z0-9_-]*/;
+const ER_ENTITY_OPEN_RE = new RegExp(`^(${ER_ENTITY_ID.source})\\s*\\{\\s*$`);
+const ER_RELATIONSHIP_RE = new RegExp(
+  `^(${ER_ENTITY_ID.source})\\s+(\\|\\||\\|o|}o|}\\|)(--|\\.\\.)(\\|\\||o\\||o\\{|\\|\\{)\\s+(${ER_ENTITY_ID.source})\\s*(?::\\s*(.*))?$`,
+);
+
+function parseErLines(lines: string[]): {
+  entities: ErEntityBlock[];
+  relationships: ErRelationship[];
+} {
+  const entities: ErEntityBlock[] = [];
+  const byId = new Map<string, ErEntityBlock>();
+  const relationships: ErRelationship[] = [];
+
+  function getOrCreateEntity(id: string): ErEntityBlock {
+    const existing = byId.get(id);
+    if (existing) return existing;
+    const e: ErEntityBlock = { id, attributes: [] };
+    byId.set(id, e);
+    entities.push(e);
+    return e;
+  }
+
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    i++;
+    if (ER_HEADER_RE.test(line)) continue;
+
+    const open = ER_ENTITY_OPEN_RE.exec(line);
+    if (open) {
+      const ent = getOrCreateEntity(open[1]);
+      while (i < lines.length && lines[i] !== '}') {
+        const inner = lines[i].trim().replace(/;+\s*$/, '');
+        i++;
+        if (inner.length === 0) continue;
+        ent.attributes.push(inner);
+      }
+      if (i < lines.length && lines[i] === '}') i++;
+      continue;
+    }
+
+    const rel = ER_RELATIONSHIP_RE.exec(line);
+    if (rel) {
+      const [, left, leftCard, lineMid, rightCard, right, rawLabel] = rel;
+      // Auto-declare endpoints so they participate in remap.
+      getOrCreateEntity(left);
+      getOrCreateEntity(right);
+      relationships.push({
+        left,
+        leftCard,
+        lineMid,
+        rightCard,
+        right,
+        label: (rawLabel ?? '').trim(),
+      });
+      continue;
+    }
+    // Unknown lines: drop silently for canonical purposes.
+  }
+
+  return { entities, relationships };
+}
+
+/**
+ * Build a Mermaid id → A, B, C, ... mapping by alphabetical order of
+ * the original entity ids. Matches the classDiagram approach so two
+ * graph-isomorphic erDiagrams (modulo entity names) canonicalize
+ * identically.
+ */
+function buildErIdMap(entities: ErEntityBlock[]): Map<string, string> {
+  const ids = entities.map((e) => e.id).slice();
+  ids.sort();
+  const map = new Map<string, string>();
+  ids.forEach((id, i) => map.set(id, nthIdentifier(i)));
+  return map;
+}
+
+function canonicalizeErDiagram(lines: string[]): string {
+  const { entities, relationships } = parseErLines(lines);
+
+  // Sort attributes within each entity (pre-remap; attribute lines have
+  // no entity-id substrings to remap).
+  for (const e of entities) {
+    e.attributes = [...e.attributes].map((a) => a.trim()).sort();
+  }
+
+  // Remap entity ids.
+  const idMap = buildErIdMap(entities);
+  const remappedEntities: ErEntityBlock[] = entities.map((e) => ({
+    id: idMap.get(e.id) ?? e.id,
+    attributes: e.attributes,
+  }));
+  const remappedRelationships = relationships.map((r) => ({
+    left: idMap.get(r.left) ?? r.left,
+    leftCard: r.leftCard,
+    lineMid: r.lineMid,
+    rightCard: r.rightCard,
+    right: idMap.get(r.right) ?? r.right,
+    label: r.label,
+  }));
+
+  // Sort entity blocks by remapped id.
+  remappedEntities.sort((a, b) => a.id.localeCompare(b.id));
+
+  const out: string[] = ['erDiagram'];
+  for (const e of remappedEntities) {
+    if (e.attributes.length === 0) {
+      // Bare entity declarations are emitted only when the entity has
+      // attributes; otherwise the relationship line implicitly declares
+      // the entity. Skip to match d2m output.
+      continue;
+    }
+    out.push(`${e.id} {`);
+    for (const a of e.attributes) out.push(a);
+    out.push(`}`);
+  }
+  for (const r of remappedRelationships) {
+    const head = `${r.left} ${r.leftCard}${r.lineMid}${r.rightCard} ${r.right}`;
+    out.push(r.label.length > 0 ? `${head} : ${r.label}` : head);
+  }
+
   return out.join('\n');
 }

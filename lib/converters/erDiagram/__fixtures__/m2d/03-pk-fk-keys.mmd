@@ -1,0 +1,10 @@
+erDiagram
+CUSTOMER {
+  string id PK
+  string name
+}
+ORDER {
+  string id PK
+  string customerId FK
+}
+CUSTOMER ||--o{ ORDER : places
