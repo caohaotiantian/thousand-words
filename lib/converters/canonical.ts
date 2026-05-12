@@ -344,12 +344,20 @@ export function canonicalize(mermaid: string): string {
   // (message ordering is semantic and MUST NOT be reordered);
   // classDiagram has its own rules (class declarations are unordered,
   // members within a class are unordered, relations preserve source
-  // order); other types use the flowchart-style canonical pipeline.
+  // order); stateDiagram/stateDiagram-v2 normalize v1 → v2 and treat
+  // transitions as direction-preserving; other types use the
+  // flowchart-style canonical pipeline.
   if (lines.length > 0 && lines[0] === 'sequenceDiagram') {
     return canonicalizeSequenceDiagram(lines);
   }
   if (lines.length > 0 && lines[0] === 'classDiagram') {
     return canonicalizeClassDiagram(lines);
+  }
+  if (
+    lines.length > 0 &&
+    (lines[0] === 'stateDiagram' || lines[0] === 'stateDiagram-v2')
+  ) {
+    return canonicalizeStateDiagram(lines);
   }
 
   // Step 2b: rewrite in-arrow labelled edges to the pipe-after form so
@@ -643,5 +651,195 @@ function canonicalizeClassDiagram(lines: string[]): string {
   }
   for (const r of remappedRelations) out.push(r);
 
+  return out.join('\n');
+}
+
+// ─── stateDiagram canonical branch ──────────────────────────────────────────
+
+/**
+ * stateDiagram / stateDiagram-v2 canonical form. Design §K3 mandates v1
+ * → v2 auto-upgrade for canonical equivalence; both first-line tokens
+ * normalize to `stateDiagram-v2` so two inputs that differ only on the
+ * header token canonicalize identically.
+ *
+ * Per Phase 12 directive:
+ *  - Normalize header `stateDiagram` → `stateDiagram-v2`.
+ *  - Preserve transition order (direction is semantically meaningful;
+ *    sorting them would obscure user intent).
+ *  - For composite-state blocks `state X { ... }`, recursively process
+ *    the body — the body is its own scope for identifier remapping but
+ *    we use a single global remap since Mermaid state ids are flat
+ *    within a diagram (composite blocks share the same id namespace
+ *    in practice).
+ *  - Apply A,B,C remap by alphabetical-first-occurrence to state
+ *    identifiers. `[*]` is special and never remapped.
+ *  - Sort `state X <<stereotype>>` declarations at the top (after
+ *    remap) — they're unordered annotations.
+ *  - Drop comments and blanks; trim whitespace (already done by the
+ *    caller).
+ *
+ * Implementation: tokenize lines into nested scopes, remap state ids,
+ * sort stereotype declarations, then emit. Composite-state bodies are
+ * preserved in source order inside their block; transitions across
+ * scopes appear in source order at their respective levels.
+ */
+
+interface StateScope {
+  /** Stereotype declarations seen at this scope (sortable). */
+  stereotypes: Array<{ id: string; stereo: 'choice' | 'fork' | 'join' }>;
+  /** Body items in source order (transition, bare-state, or nested composite). */
+  body: StateScopeItem[];
+}
+
+type StateScopeItem =
+  | { kind: 'transition'; src: string; tgt: string; label: string }
+  | { kind: 'bareState'; id: string }
+  | { kind: 'composite'; id: string; scope: StateScope };
+
+const STATE_HEADER_RE = /^stateDiagram(?:-v2)?$/;
+const STATE_STEREO_DECL_RE =
+  /^state\s+([A-Za-z_][A-Za-z0-9_]*)\s+<<\s*(choice|fork|join)\s*>>\s*$/;
+const STATE_COMPOSITE_OPEN_RE = /^state\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{\s*$/;
+const STATE_BARE_DECL_RE = /^state\s+([A-Za-z_][A-Za-z0-9_]*)\s*$/;
+const STATE_ENDPOINT = `(?:[A-Za-z_][A-Za-z0-9_]*|\\[\\*\\])`;
+const STATE_TRANSITION_RE = new RegExp(
+  `^(${STATE_ENDPOINT})\\s*-->\\s*(${STATE_ENDPOINT})\\s*(?::\\s*(.*))?$`,
+);
+
+function parseStateScope(
+  lines: string[],
+  startIdx: number,
+  isTopLevel: boolean,
+): { scope: StateScope; nextIdx: number } {
+  const scope: StateScope = { stereotypes: [], body: [] };
+  let i = startIdx;
+  while (i < lines.length) {
+    const line = lines[i];
+    i++;
+    if (isTopLevel && STATE_HEADER_RE.test(line)) continue;
+    if (line === '}') return { scope, nextIdx: i };
+
+    const stereo = STATE_STEREO_DECL_RE.exec(line);
+    if (stereo) {
+      scope.stereotypes.push({ id: stereo[1], stereo: stereo[2] as 'choice' | 'fork' | 'join' });
+      continue;
+    }
+    const open = STATE_COMPOSITE_OPEN_RE.exec(line);
+    if (open) {
+      const sub = parseStateScope(lines, i, false);
+      i = sub.nextIdx;
+      scope.body.push({ kind: 'composite', id: open[1], scope: sub.scope });
+      continue;
+    }
+    const bare = STATE_BARE_DECL_RE.exec(line);
+    if (bare) {
+      scope.body.push({ kind: 'bareState', id: bare[1] });
+      continue;
+    }
+    const tr = STATE_TRANSITION_RE.exec(line);
+    if (tr) {
+      scope.body.push({
+        kind: 'transition',
+        src: tr[1],
+        tgt: tr[2],
+        label: (tr[3] ?? '').trim(),
+      });
+      continue;
+    }
+    // Unrecognised — drop silently for canonical purposes.
+  }
+  return { scope, nextIdx: i };
+}
+
+/**
+ * Walk the parsed scope tree and collect every distinct state id in
+ * alphabetical first-occurrence order. `[*]` is never collected.
+ */
+function collectStateIds(scope: StateScope, out: Set<string>): void {
+  for (const s of scope.stereotypes) {
+    if (s.id !== '[*]') out.add(s.id);
+  }
+  for (const item of scope.body) {
+    if (item.kind === 'bareState') {
+      if (item.id !== '[*]') out.add(item.id);
+    } else if (item.kind === 'transition') {
+      if (item.src !== '[*]') out.add(item.src);
+      if (item.tgt !== '[*]') out.add(item.tgt);
+    } else {
+      if (item.id !== '[*]') out.add(item.id);
+      collectStateIds(item.scope, out);
+    }
+  }
+}
+
+function buildStateIdMap(scope: StateScope): Map<string, string> {
+  const ids = new Set<string>();
+  collectStateIds(scope, ids);
+  const sorted = [...ids].sort();
+  const map = new Map<string, string>();
+  sorted.forEach((id, i) => map.set(id, nthIdentifier(i)));
+  return map;
+}
+
+function remapStateId(id: string, map: Map<string, string>): string {
+  if (id === '[*]') return id;
+  return map.get(id) ?? id;
+}
+
+function emitStateScope(scope: StateScope, map: Map<string, string>, out: string[]): void {
+  // Sort stereotype decls by remapped id so unordered annotations
+  // canonicalize equal regardless of source order.
+  const stereos = scope.stereotypes
+    .map((s) => ({ id: remapStateId(s.id, map), stereo: s.stereo }))
+    .sort((a, b) => a.id.localeCompare(b.id));
+  for (const s of stereos) {
+    out.push(`state ${s.id} <<${s.stereo}>>`);
+  }
+  // Group body items: composite blocks come first (sorted by id),
+  // then bare-state declarations (sorted), then transitions in source
+  // order. Composite blocks and transitions describe different parts
+  // of the graph; their relative interleaving is not semantically
+  // meaningful, but the ordering WITHIN transitions IS (direction is
+  // a fact about each transition, and re-ordering them obscures user
+  // intent). Sorting composites/bare-states to the top removes a
+  // round-trip surface-syntax difference: drawio emits all vertices
+  // before all edges, so the inverse never reproduces interleaved
+  // source forms.
+  const composites = scope.body.filter(
+    (b): b is Extract<StateScopeItem, { kind: 'composite' }> => b.kind === 'composite',
+  );
+  composites.sort((a, b) =>
+    remapStateId(a.id, map).localeCompare(remapStateId(b.id, map)),
+  );
+  for (const c of composites) {
+    out.push(`state ${remapStateId(c.id, map)} {`);
+    emitStateScope(c.scope, map, out);
+    out.push('}');
+  }
+  const bareStates = scope.body.filter(
+    (b): b is Extract<StateScopeItem, { kind: 'bareState' }> => b.kind === 'bareState',
+  );
+  bareStates.sort((a, b) =>
+    remapStateId(a.id, map).localeCompare(remapStateId(b.id, map)),
+  );
+  for (const s of bareStates) {
+    out.push(`state ${remapStateId(s.id, map)}`);
+  }
+  const transitions = scope.body.filter(
+    (b): b is Extract<StateScopeItem, { kind: 'transition' }> => b.kind === 'transition',
+  );
+  for (const t of transitions) {
+    const src = remapStateId(t.src, map);
+    const tgt = remapStateId(t.tgt, map);
+    const head = `${src} --> ${tgt}`;
+    out.push(t.label.length > 0 ? `${head}: ${t.label}` : head);
+  }
+}
+
+function canonicalizeStateDiagram(lines: string[]): string {
+  const { scope } = parseStateScope(lines, 0, true);
+  const map = buildStateIdMap(scope);
+  const out: string[] = ['stateDiagram-v2'];
+  emitStateScope(scope, map, out);
   return out.join('\n');
 }
