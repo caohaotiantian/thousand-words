@@ -362,6 +362,16 @@ export function canonicalize(mermaid: string): string {
   if (lines.length > 0 && lines[0] === 'erDiagram') {
     return canonicalizeErDiagram(lines);
   }
+  if (
+    lines.length > 0 &&
+    (lines[0] === 'C4Context' ||
+      lines[0] === 'C4Container' ||
+      lines[0] === 'C4Component' ||
+      lines[0] === 'C4Dynamic' ||
+      lines[0] === 'C4Deployment')
+  ) {
+    return canonicalizeC4(lines);
+  }
 
   // Step 2b: rewrite in-arrow labelled edges to the pipe-after form so
   // every labelled edge has the same surface syntax.
@@ -1014,5 +1024,248 @@ function canonicalizeErDiagram(lines: string[]): string {
     out.push(r.label.length > 0 ? `${head} : ${r.label}` : head);
   }
 
+  return out.join('\n');
+}
+
+// ─── C4 family canonical branch ─────────────────────────────────────────────
+
+/**
+ * C4 canonical form (Phase 14; design §3 c4 library, §K3a C4 row, §A6).
+ *
+ * Goals:
+ *  - Preserve the variant first-line token (`C4Context` vs `C4Container`
+ *    etc.) — these describe different things and must not be normalised
+ *    across variants.
+ *  - Sort declarations within a scope (top-level or inside a
+ *    boundary/deployment-node block) alphabetically by id — Mermaid does
+ *    not impose declaration order, so two diagrams with the same set of
+ *    nodes in any order must canonicalize equal.
+ *  - Preserve `Rel(...)` order (and `BiRel`, `Rel_Back`, ...) — each
+ *    relation is a directional fact.
+ *  - Apply identifier remapping (A, B, C, ...) to USER-defined ids only,
+ *    NOT to C4 keywords (`Person`, `System`, `Container`, `Rel`,
+ *    `System_Boundary`, ...). The remap is alphabetical by first
+ *    occurrence so graph-isomorphic diagrams canonicalize equal.
+ *  - Drop comment and blank lines (already done by the caller before
+ *    dispatch).
+ *
+ * Implementation: tokenise lines into a scope tree, build an
+ * identifier remap, then emit. Within each scope, declarations are
+ * sorted by their remapped id; rel lines follow in source order at
+ * their scope.
+ */
+
+interface C4CDecl {
+  /** C4 keyword (`Person`, `System`, `Container`, `System_Boundary`, ...) */
+  kw: string;
+  /** Original user id (before remap). */
+  id: string;
+  /** Other positional args, verbatim (with quotes preserved as written). */
+  args: string[];
+  /** Children — non-empty only for boundary / Deployment_Node blocks. */
+  children: C4CItem[];
+}
+
+interface C4CRel {
+  /** `Rel`, `BiRel`, `Rel_Back`, etc. */
+  kw: string;
+  args: string[];
+}
+
+type C4CItem = { kind: 'decl'; decl: C4CDecl } | { kind: 'rel'; rel: C4CRel };
+
+/** C4 keywords that are NEVER remapped — they're macro names, not ids. */
+const C4_KEYWORDS = new Set<string>([
+  'Person',
+  'Person_Ext',
+  'System',
+  'System_Ext',
+  'SystemDb',
+  'Container',
+  'ContainerDb',
+  'Component',
+  'ComponentDb',
+  'System_Boundary',
+  'Container_Boundary',
+  'Deployment_Node',
+  'Rel',
+  'BiRel',
+  'Rel_Back',
+  'Rel_Up',
+  'Rel_Down',
+  'Rel_Left',
+  'Rel_Right',
+]);
+
+const C4_REL_KEYWORDS = new Set<string>([
+  'Rel',
+  'BiRel',
+  'Rel_Back',
+  'Rel_Up',
+  'Rel_Down',
+  'Rel_Left',
+  'Rel_Right',
+]);
+
+const C4_BOUNDARY_KEYWORDS = new Set<string>([
+  'System_Boundary',
+  'Container_Boundary',
+  'Deployment_Node',
+]);
+
+const C4_CONSTRUCT_RE = /^([A-Za-z_][A-Za-z0-9_]*)\(([^)]*)\)\s*(\{)?\s*$/;
+
+/**
+ * Split a comma-separated C4 argument list, preserving quoted strings as
+ * written (we do NOT strip surrounding `"` — the canonical form keeps
+ * the original quoting so two inputs that differ only in quoting style
+ * remain distinguishable).
+ */
+function splitC4Args(s: string): string[] {
+  const out: string[] = [];
+  let cur = '';
+  let inQuote = false;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (ch === '"') {
+      inQuote = !inQuote;
+      cur += ch;
+      continue;
+    }
+    if (ch === ',' && !inQuote) {
+      out.push(cur.trim());
+      cur = '';
+      continue;
+    }
+    cur += ch;
+  }
+  if (cur.length > 0 || out.length > 0) out.push(cur.trim());
+  return out;
+}
+
+interface C4ParsedScope {
+  items: C4CItem[];
+}
+
+function parseC4Scope(
+  lines: string[],
+  startIdx: number,
+  isTopLevel: boolean,
+): { scope: C4ParsedScope; nextIdx: number } {
+  const items: C4CItem[] = [];
+  let i = startIdx;
+  while (i < lines.length) {
+    const line = lines[i];
+    i++;
+    if (isTopLevel && (line === 'C4Context' || line === 'C4Container' || line === 'C4Component' || line === 'C4Dynamic' || line === 'C4Deployment')) {
+      continue;
+    }
+    if (line === '}') return { scope: { items }, nextIdx: i };
+
+    const m = C4_CONSTRUCT_RE.exec(line);
+    if (!m) continue; // unknown lines dropped silently for canonical purposes
+    const kw = m[1];
+    const args = splitC4Args(m[2]);
+    const isBlock = m[3] === '{';
+
+    if (C4_REL_KEYWORDS.has(kw)) {
+      items.push({ kind: 'rel', rel: { kw, args } });
+      continue;
+    }
+    if (C4_KEYWORDS.has(kw)) {
+      const id = args[0] ?? '';
+      const rest = args.slice(1);
+      const decl: C4CDecl = { kw, id, args: rest, children: [] };
+      if (isBlock && C4_BOUNDARY_KEYWORDS.has(kw)) {
+        const sub = parseC4Scope(lines, i, false);
+        decl.children = sub.scope.items;
+        i = sub.nextIdx;
+      }
+      items.push({ kind: 'decl', decl });
+      continue;
+    }
+    // Unknown keyword — silently dropped.
+  }
+  return { scope: { items }, nextIdx: i };
+}
+
+/** Walk the scope tree and collect every distinct user id in
+ * alphabetical first-occurrence order. C4 keywords are excluded by
+ * construction since only `decl.id` and `rel.args[0..1]` carry ids. */
+function collectC4Ids(items: C4CItem[], out: Set<string>): void {
+  for (const item of items) {
+    if (item.kind === 'decl') {
+      if (item.decl.id.length > 0) out.add(item.decl.id);
+      collectC4Ids(item.decl.children, out);
+    } else {
+      // Rel(from, to, ...) — first two args are user ids.
+      const from = item.rel.args[0] ?? '';
+      const to = item.rel.args[1] ?? '';
+      if (from.length > 0) out.add(from);
+      if (to.length > 0) out.add(to);
+    }
+  }
+}
+
+function buildC4IdMap(items: C4CItem[]): Map<string, string> {
+  const ids = new Set<string>();
+  collectC4Ids(items, ids);
+  const sorted = [...ids].sort();
+  const map = new Map<string, string>();
+  sorted.forEach((id, i) => map.set(id, nthIdentifier(i)));
+  return map;
+}
+
+function remapC4Id(id: string, map: Map<string, string>): string {
+  return map.get(id) ?? id;
+}
+
+/**
+ * Emit a scope of C4 items: declarations come first, sorted by their
+ * remapped id (Mermaid does not impose declaration order); relations
+ * follow in source order (each rel is a directional fact).
+ */
+function emitC4Scope(items: C4CItem[], map: Map<string, string>, out: string[]): void {
+  const decls = items.filter((i): i is Extract<C4CItem, { kind: 'decl' }> => i.kind === 'decl');
+  const rels = items.filter((i): i is Extract<C4CItem, { kind: 'rel' }> => i.kind === 'rel');
+
+  // Sort declarations by remapped id; this includes boundaries — their
+  // CONTAINED items are recursively emitted in the same sort-decls-first,
+  // preserve-rel-order pattern.
+  const sortedDecls = [...decls].sort((a, b) =>
+    remapC4Id(a.decl.id, map).localeCompare(remapC4Id(b.decl.id, map)),
+  );
+  for (const d of sortedDecls) {
+    const remappedId = remapC4Id(d.decl.id, map);
+    const argsList = [remappedId, ...d.decl.args].join(', ');
+    if (d.decl.children.length === 0 && !C4_BOUNDARY_KEYWORDS.has(d.decl.kw)) {
+      out.push(`${d.decl.kw}(${argsList})`);
+    } else if (C4_BOUNDARY_KEYWORDS.has(d.decl.kw)) {
+      out.push(`${d.decl.kw}(${argsList}) {`);
+      emitC4Scope(d.decl.children, map, out);
+      out.push(`}`);
+    } else {
+      // Non-boundary kw that somehow has children — emit as flat. (Not
+      // expected but safe.)
+      out.push(`${d.decl.kw}(${argsList})`);
+    }
+  }
+  for (const r of rels) {
+    const from = remapC4Id(r.rel.args[0] ?? '', map);
+    const to = remapC4Id(r.rel.args[1] ?? '', map);
+    const tail = r.rel.args.slice(2);
+    const argsList = [from, to, ...tail].join(', ');
+    out.push(`${r.rel.kw}(${argsList})`);
+  }
+}
+
+function canonicalizeC4(lines: string[]): string {
+  // First-line variant token (preserved verbatim — variants describe
+  // different things and must not normalise across them).
+  const header = lines[0];
+  const { scope } = parseC4Scope(lines, 0, true);
+  const map = buildC4IdMap(scope.items);
+  const out: string[] = [header];
+  emitC4Scope(scope.items, map, out);
   return out.join('\n');
 }

@@ -100,6 +100,7 @@ import * as sequenceDiagram from './sequenceDiagram/index';
 import * as classDiagram from './classDiagram/index';
 import * as stateDiagram from './stateDiagram/index';
 import * as erDiagram from './erDiagram/index';
+import * as c4 from './c4/index';
 
 interface ConverterModule {
   SUPPORTED_TYPES: ReadonlyArray<DiagramType>;
@@ -112,6 +113,7 @@ const MODULES: ReadonlyArray<ConverterModule> = [
   classDiagram,
   stateDiagram,
   erDiagram,
+  c4,
 ];
 
 function buildDefaultRegistry(): ConverterRegistry {

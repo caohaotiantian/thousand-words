@@ -78,6 +78,7 @@ describe('converter registry', () => {
     // Phase 12: `stateDiagram/` registers both `stateDiagram` and
     //           `stateDiagram-v2` (§K3 v1 → v2 auto-upgrade).
     // Phase 13: `erDiagram/` registers `erDiagram`.
+    // Phase 14: `c4/` registers all five C4 variants in one folder.
     expect(expected).toEqual(
       new Set<DiagramType>([
         'flowchart',
@@ -87,6 +88,11 @@ describe('converter registry', () => {
         'stateDiagram',
         'stateDiagram-v2',
         'erDiagram',
+        'C4Context',
+        'C4Container',
+        'C4Component',
+        'C4Dynamic',
+        'C4Deployment',
       ]),
     );
     expect(DEFAULT_REGISTRY.implemented).toEqual(expected);

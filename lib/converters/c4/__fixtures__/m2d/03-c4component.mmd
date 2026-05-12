@@ -1,0 +1,6 @@
+C4Component
+Component(api, "API", "Java", "Handles requests")
+Component(svc, "Service", "Java", "Business logic")
+Component(db, "DB", "Postgres", "Stores data")
+Rel(api, svc, "delegates")
+Rel(svc, db, "reads")
