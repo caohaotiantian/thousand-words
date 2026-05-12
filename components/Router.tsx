@@ -1,8 +1,8 @@
 'use client';
 
-import { useState, type ReactElement } from 'react';
+import { useState, type ReactElement, type Ref } from 'react';
 import { CodeFallback } from './CodeFallback';
-import { DrawioFrame } from './DrawioFrame';
+import { DrawioFrame, type DrawioFrameHandle } from './DrawioFrame';
 import { chooseEditor } from '@/lib/router';
 import { DEFAULT_REGISTRY, type ConverterRegistry, type DiagramType } from '@/lib/converters/registry';
 
@@ -29,6 +29,12 @@ import { DEFAULT_REGISTRY, type ConverterRegistry, type DiagramType } from '@/li
  * `'flubdiagram'` without a type assertion at every call site. The
  * routing function still narrows safely because `GRAPH_LIKE_TYPES.has`
  * accepts any value.
+ *
+ * `drawioFrameRef` is an optional pass-through ref forwarded to the
+ * underlying `DrawioFrame`. The Phase 9 page glue uses this to drive
+ * `exportSvg(...)` from the "Download SVG" button — Router does not
+ * dereference the handle itself. The ref is `undefined` on the
+ * CodeFallback branch (no canvas to address).
  */
 
 export interface RouterProps {
@@ -37,6 +43,7 @@ export interface RouterProps {
   onMermaidChange: (m: string) => void;
   onDrawioXml?: (xml: string) => void;
   registry?: ConverterRegistry;
+  drawioFrameRef?: Ref<DrawioFrameHandle>;
 }
 
 export function Router({
@@ -45,6 +52,7 @@ export function Router({
   onMermaidChange,
   onDrawioXml,
   registry = DEFAULT_REGISTRY,
+  drawioFrameRef,
 }: RouterProps): ReactElement {
   // R1 fallback latch: once the draw.io iframe times out, the user stays in
   // code mode for the lifetime of this Router instance.
@@ -60,6 +68,7 @@ export function Router({
     const { xml } = registry.getConverter(diagramType as DiagramType).mermaidToDrawio(mermaid);
     return (
       <DrawioFrame
+        ref={drawioFrameRef}
         xml={xml}
         onSave={(saved) => onDrawioXml?.(saved)}
         onTimeout={() => setDrawioTimedOut(true)}
