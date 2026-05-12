@@ -136,8 +136,10 @@ populated with this file.
    not `npm install`:
    - `next`, `react`, `react-dom` (Next 15 + React 19)
    - `mermaid ~11.4.0`
-   - `@mermaid-js/parser` (compatible with mermaid ~11.4.0)
-   - `elkjs ~0.9.0`
+   - `@mermaid-js/parser` (compatible with mermaid ~11.4.0; used by
+     per-type converters that have a typed Langium grammar exposed
+     — note: flowchart is NOT exposed by 0.3.x, so the flowchart
+     converter ships a hand-rolled parser per Phase 7 round 2)
    - `pdfjs-dist ~4.0`
    - `node-html-parser ~6`
    - `tailwindcss`, `postcss`, `autoprefixer`
@@ -525,12 +527,13 @@ round-trip definition.
    expected `value` text (HTML-decoded), parent-child
    preservation for subgraphs, snapshot match on `notes[]`.
 4. **T7.4 (impl)**: `lib/converters/flowchart/m2d.ts` exporting
-   `mermaidToDrawio(text)`. Parsing strategy: import the
-   flowchart parser from `@mermaid-js/parser` (design §5 pinned
-   dep) to obtain a typed AST, walk nodes/edges, emit
-   `<mxGraphModel>` XML wrapped in `<mxfile><diagram>`. Initial
-   layout via `elkjs` layered algorithm; positions stored in
-   `mxGeometry`.
+   `mermaidToDrawio(text)`. Parsing strategy: `@mermaid-js/parser`
+   0.3.x does NOT expose flowchart (only `info | packet | pie |
+   architecture | gitGraph`), so the flowchart converter ships a
+   hand-rolled regex parser covering the A5 construct list.
+   Layout: deterministic grid layout, positions stored in
+   `mxGeometry` (the `Converter.mermaidToDrawio` contract is
+   synchronous; layout fidelity is not asserted by A5 or A6).
 5. **T7.5 (test)**: `lib/converters/flowchart/d2m.test.ts` runs
    round-trip A6 against the same 12 fixtures, asserting
    `canonicalize(d2m(m2d(mermaid₀))) === canonicalize(mermaid₀)`.
@@ -688,8 +691,11 @@ Each Phase implements:
    as Phase 7 T7.3: well-formed XML, expected cells, expected
    labels, parent-child preserved, `notes[]` snapshot.
 2. **Tn.2 (impl)**: `lib/converters/<type>/m2d.ts`. Parser
-   strategy: import the per-type parser from `@mermaid-js/parser`
-   (e.g. `parseSequence`, `parseClass`).
+   strategy: check whether `@mermaid-js/parser` 0.3.x exposes the
+   type (current exports: `info | packet | pie | architecture |
+   gitGraph`). For exposed types, import the typed parser. For
+   unexposed types, ship a hand-rolled regex parser modeled after
+   the flowchart pattern (Phase 7 round 2).
 3. **Tn.3 (test)**: `lib/converters/<type>/d2m.test.ts` runs A6
    round-trip against the same fixtures using `canonicalize`
    from `lib/converters/canonical.ts` (Phase 7).
@@ -762,7 +768,11 @@ implementation details that don't change the design:
 - The exact mapping of Mermaid's `linkStyle` / `style` directives
   to draw.io edge styles for the flowchart converter — choose
   during Phase 7 dev.
-- The choice of `elkjs` layout algorithm options (node spacing,
-  layer alignment) — tuned per type starting at Phase 7.
+- The grid-layout spacing used by `m2d.ts` — tuned per type
+  starting at Phase 7. (elkjs was dropped at Phase 7 round 2
+  because its async API does not fit the synchronous `Converter`
+  contract; if a Phase needs proper Sugiyama layout it should
+  pre-compute and cache positions or escalate the contract to
+  async via a new design round.)
 - The exact CSS / Tailwind theme for the UI — tuned during the
   component Phases.
