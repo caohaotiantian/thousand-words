@@ -339,6 +339,14 @@ export function canonicalize(mermaid: string): string {
   // Step 2: drop empty + comment lines.
   lines = lines.filter((l) => l.length > 0 && !l.startsWith('%%'));
 
+  // Diagram-type dispatch: the first non-blank line declares the
+  // Mermaid type. sequenceDiagram has its own canonical-form rules
+  // (message ordering is semantic and MUST NOT be reordered);
+  // other types use the flowchart-style canonical pipeline.
+  if (lines.length > 0 && lines[0] === 'sequenceDiagram') {
+    return canonicalizeSequenceDiagram(lines);
+  }
+
   // Step 2b: rewrite in-arrow labelled edges to the pipe-after form so
   // every labelled edge has the same surface syntax.
   lines = lines.map((l) => normaliseLabelledArrows(l));
@@ -365,4 +373,82 @@ export function canonicalize(mermaid: string): string {
 
   // Step 6: join.
   return lines.join('\n');
+}
+
+// ─── sequenceDiagram canonical branch ───────────────────────────────────────
+
+/**
+ * sequenceDiagram canonical form. Differs from flowchart in two
+ * important ways:
+ *  - Message ordering is SEMANTIC and must be preserved verbatim.
+ *  - Participant declarations may be reordered without changing the
+ *    diagram's meaning; we sort the contiguous run of
+ *    `participant`/`actor` lines at the top so two diagrams that
+ *    declare the same participants in any order canonicalize equal.
+ *
+ * Additional normalizations:
+ *  - `activate X` / `deactivate X` lines are dropped (m2d records
+ *    these on the `notes[]` channel only; round-trip must not be
+ *    sensitive to their presence).
+ *  - Identifiers are NOT remapped — sequenceDiagram identifiers are
+ *    typically short and meaningful (`User`, `System`), and d2m
+ *    preserves them verbatim via `data-tw-id`, so first-occurrence
+ *    remapping would only obfuscate diffs without buying equivalence
+ *    that isn't already there.
+ *  - Whitespace around `:` and arrows on message lines is normalised
+ *    so `A->>B: hi` and `A ->> B : hi` canonicalize equal.
+ *  - Empty `else` line is normalised to `else` (no trailing space).
+ */
+function canonicalizeSequenceDiagram(lines: string[]): string {
+  // Drop activate/deactivate lines — these are non-structural for v1.
+  let work = lines.filter(
+    (l) => !l.startsWith('activate ') && !l.startsWith('deactivate '),
+  );
+
+  // Normalise message-line whitespace: collapse spaces around the arrow
+  // and around the trailing `:` so surface-syntax differences don't
+  // perturb the canonical form.
+  work = work.map((l) => normaliseSequenceMessageLine(l));
+
+  // Sort the contiguous run of participant/actor declarations that
+  // appears immediately after the `sequenceDiagram` header. Stop
+  // sorting at the first non-declaration line — declarations
+  // interleaved with messages are rare and keeping their position is
+  // safer than re-sorting them.
+  if (work[0] === 'sequenceDiagram') {
+    let i = 1;
+    const declStart = i;
+    while (
+      i < work.length &&
+      (work[i].startsWith('participant ') || work[i].startsWith('actor '))
+    ) {
+      i++;
+    }
+    const decls = work.slice(declStart, i);
+    decls.sort();
+    work = [work[0], ...decls, ...work.slice(i)];
+  }
+
+  return work.join('\n');
+}
+
+/**
+ * Normalise whitespace on sequenceDiagram message lines:
+ *   `A ->> B : hi`     →  `A->>B: hi`
+ *   `A  -->>  B:hi`    →  `A-->>B: hi`
+ *   `A->>B :  hello `  →  `A->>B: hello`
+ *
+ * Non-message lines (participant declarations, notes, block-open
+ * keywords, `end`, etc.) are returned unchanged after trimming.
+ */
+function normaliseSequenceMessageLine(line: string): string {
+  // Recognise the four supported arrows. Longest-first to avoid
+  // `->>` matching as `->` + `>`.
+  const re =
+    /^([A-Za-z_][A-Za-z0-9_]*)\s*(-->>|->>|-->|->)\s*([A-Za-z_][A-Za-z0-9_]*)\s*(?::\s*(.*))?$/;
+  const m = re.exec(line);
+  if (!m) return line;
+  const [, src, arrow, tgt, rawLabel] = m;
+  const label = (rawLabel ?? '').trim();
+  return label.length > 0 ? `${src}${arrow}${tgt}: ${label}` : `${src}${arrow}${tgt}`;
 }

@@ -1,0 +1,8 @@
+sequenceDiagram
+participant A
+participant B
+alt success
+A->>B: ok
+else failure
+A->>B: retry
+end

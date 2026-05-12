@@ -72,9 +72,11 @@ describe('converter registry', () => {
 
   it('DEFAULT_REGISTRY.implemented equals the union of SUPPORTED_TYPES across subfolders', async () => {
     const expected = await discoverSupportedTypes();
-    // Phase 7: `flowchart/` is the only per-type folder; it registers
-    // both `flowchart` and `graph`.
-    expect(expected).toEqual(new Set<DiagramType>(['flowchart', 'graph']));
+    // Phase 7: `flowchart/` registers both `flowchart` and `graph`.
+    // Phase 10: `sequenceDiagram/` registers `sequenceDiagram`.
+    expect(expected).toEqual(
+      new Set<DiagramType>(['flowchart', 'graph', 'sequenceDiagram']),
+    );
     expect(DEFAULT_REGISTRY.implemented).toEqual(expected);
   });
 });

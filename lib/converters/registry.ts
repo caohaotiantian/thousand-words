@@ -96,13 +96,14 @@ export interface ConverterRegistry {
  * folder will register all five C4 variants).
  */
 import * as flowchart from './flowchart/index';
+import * as sequenceDiagram from './sequenceDiagram/index';
 
 interface ConverterModule {
   SUPPORTED_TYPES: ReadonlyArray<DiagramType>;
   CONVERTER: Converter;
 }
 
-const MODULES: ReadonlyArray<ConverterModule> = [flowchart];
+const MODULES: ReadonlyArray<ConverterModule> = [flowchart, sequenceDiagram];
 
 function buildDefaultRegistry(): ConverterRegistry {
   const implemented = new Set<DiagramType>();
