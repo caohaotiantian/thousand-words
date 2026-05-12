@@ -3,8 +3,10 @@
  *
  * Single source of truth for:
  *  - `DiagramType` — the discriminated union of all Mermaid first-line
- *    tokens listed in K3 Table T1 (10 graph-like + 11 chart-like = 21
- *    tokens; the C4 family contributes 5 separately-routed variants).
+ *    tokens listed in K3 Table T1 (21 rows; after expanding the alias
+ *    rows `flowchart`/`graph`, `stateDiagram`/`stateDiagram-v2`,
+ *    `sankey`/`sankey-beta`, and the five C4 variants, this yields 28
+ *    tokens: 16 graph-like + 12 chart-like).
  *  - `Converter` — the converter interface every per-type folder must
  *    satisfy.
  *  - `ConverterRegistry` — the registry shape consumed by the router
@@ -20,13 +22,14 @@
 /**
  * The full union of Mermaid type tokens from §K3 Table T1.
  *
- * Ordering inside this array is purely declarative — the 10 graph-like
- * tokens first (matching T1 rows 1-10), then the 11 chart-like tokens
- * (rows 11-21). The literal union derived via `typeof DIAGRAM_TYPES[number]`
- * keeps the type and the runtime list in lockstep without duplication.
+ * Ordering inside this array is purely declarative: graph-like tokens
+ * first (16 tokens, from T1 rows 1-10 expanded across aliases and C4
+ * variants), then chart-like tokens (12 tokens, from T1 rows 11-21).
+ * The literal union derived via `typeof DIAGRAM_TYPES[number]` keeps
+ * the type and the runtime list in lockstep without duplication.
  */
 export const DIAGRAM_TYPES = [
-  // Graph-like (T1 rows 1-10).
+  // Graph-like (T1 rows 1-10, expanded).
   'flowchart',
   'graph',
   'sequenceDiagram',
@@ -43,7 +46,7 @@ export const DIAGRAM_TYPES = [
   'gitGraph',
   'block-beta',
   'architecture-beta',
-  // Chart-like (T1 rows 11-21).
+  // Chart-like (T1 rows 11-21, expanded).
   'pie',
   'sankey-beta',
   'sankey',
