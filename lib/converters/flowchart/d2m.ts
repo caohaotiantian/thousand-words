@@ -10,6 +10,11 @@
  *
  * Direction is recovered from the `<!-- tw:flowchart-direction=XX -->`
  * comment that `m2d` writes; if absent, defaults to `TD`.
+ *
+ * classDef tables are recovered from the matching
+ * `<!-- tw:classDef NAME CSS -->` comments. The `data-tw-class` attribute
+ * on each `<mxCell>` carries the preset name for that node, letting us
+ * re-emit `class <id> <name>` lines.
  */
 
 import { parse as parseHtml } from 'node-html-parser';
@@ -24,14 +29,26 @@ interface DrawioCell {
   source: string | null;
   target: string | null;
   parent: string;
+  className: string | null;
 }
 
-type Shape = 'rect' | 'round' | 'diamond' | 'circle' | 'parallelogram';
-type EdgeStyle = 'solid' | 'dashed' | 'thick';
+type Shape =
+  | 'rect'
+  | 'round'
+  | 'diamond'
+  | 'circle'
+  | 'parallelogram'
+  | 'asymmetric'
+  | 'hexagon'
+  | 'cylinder';
+type EdgeStyle = 'solid' | 'dashed' | 'thick' | 'noarrow';
 
 function classifyShape(style: string): Shape {
-  // Order matters: circle has `perimeter=ellipsePerimeter` AND `ellipse`,
-  // so check the more specific marker first.
+  // Order matters: longer / more-specific markers first. `circle` shares
+  // `ellipse` with `round` but is distinguished by `perimeter=ellipsePerimeter`.
+  if (style.includes('shape=cylinder')) return 'cylinder';
+  if (style.includes('shape=hexagon')) return 'hexagon';
+  if (style.includes('shape=trapezoid')) return 'asymmetric';
   if (style.includes('perimeter=ellipsePerimeter')) return 'circle';
   if (style.includes('shape=parallelogram')) return 'parallelogram';
   if (style.includes('rhombus')) return 'diamond';
@@ -40,6 +57,7 @@ function classifyShape(style: string): Shape {
 }
 
 function classifyEdgeStyle(style: string): EdgeStyle {
+  if (style.includes('endArrow=none')) return 'noarrow';
   if (style.includes('strokeWidth=2')) return 'thick';
   if (style.includes('dashed=1')) return 'dashed';
   return 'solid';
@@ -62,21 +80,44 @@ function shapeToMermaid(id: string, label: string, shape: Shape): string {
       return `${id}((${label}))`;
     case 'parallelogram':
       return `${id}[/${label}/]`;
+    case 'asymmetric':
+      return `${id}>${label}]`;
+    case 'hexagon':
+      return `${id}{{${label}}}`;
+    case 'cylinder':
+      return `${id}[(${label})]`;
   }
 }
 
+/**
+ * Emit the Mermaid arrow token for an (edgeStyle, label) pair.
+ *
+ * Label-emission rule: when a label is present we use the
+ * `arrow|label|` pipe-after syntax because it's the only form that
+ * round-trips uniformly across all four edge styles (solid/dashed/
+ * thick/noarrow). The text-in-arrow forms (`-- label -->` and
+ * `== label ==>`) only exist for solid+thick.
+ *
+ * Note: dashed-with-label (`-. label .->`) IS a Mermaid syntax form,
+ * but we standardise on `-.->|label|` because canonicalize() treats
+ * both as equivalent after pipe-label parsing and the latter keeps
+ * d2m emission uniform.
+ */
 function edgeArrow(style: EdgeStyle, label: string): string {
-  if (label.length > 0) {
-    return `-- "${label}" -->`;
-  }
-  switch (style) {
-    case 'solid':
-      return '-->';
-    case 'dashed':
-      return '-.->';
-    case 'thick':
-      return '==>';
-  }
+  const base = (() => {
+    switch (style) {
+      case 'solid':
+        return '-->';
+      case 'dashed':
+        return '-.->';
+      case 'thick':
+        return '==>';
+      case 'noarrow':
+        return '---';
+    }
+  })();
+  if (label.length === 0) return base;
+  return `${base}|${label}|`;
 }
 
 function extractDirection(xml: string): string {
@@ -84,7 +125,28 @@ function extractDirection(xml: string): string {
   return m ? m[1] : 'TD';
 }
 
-/** Decode XML entities back to plain text. */
+interface ClassDefRecord {
+  name: string;
+  cssText: string;
+}
+
+/**
+ * Extract classDef declarations from `<!-- tw:classDef NAME CSS -->`
+ * comments emitted by m2d. The comments live inside the `<diagram>`
+ * wrapper before `<mxGraphModel>`.
+ */
+function extractClassDefs(xml: string): ClassDefRecord[] {
+  const out: ClassDefRecord[] = [];
+  const re = /<!--\s*tw:classDef\s+([A-Za-z_][A-Za-z0-9_]*)\s+([^]*?)\s*-->/g;
+  for (const m of xml.matchAll(re)) {
+    out.push({ name: m[1], cssText: m[2].trim() });
+  }
+  return out;
+}
+
+/** Decode XML entities back to plain text. We preserve `<br/>` literally
+ * because Mermaid's multi-line node-text syntax uses the literal
+ * `<br/>` token inside the bracketed label. */
 function xmlUnescape(s: string): string {
   return s
     .replace(/&amp;/g, '&')
@@ -106,6 +168,7 @@ function readCells(xml: string): DrawioCell[] {
     source: c.getAttribute('source') ?? null,
     target: c.getAttribute('target') ?? null,
     parent: c.getAttribute('parent') ?? '',
+    className: c.getAttribute('data-tw-class') ?? null,
   }));
 }
 
@@ -117,6 +180,7 @@ export function drawioToMermaid(xml: string, type: DiagramType): ReverseConversi
 
   const notes: string[] = [];
   const direction = extractDirection(xml);
+  const classDefs = extractClassDefs(xml);
   const cells = readCells(xml);
 
   // Partition.
@@ -162,6 +226,13 @@ export function drawioToMermaid(xml: string, type: DiagramType): ReverseConversi
 
   // Emit Mermaid.
   const lines: string[] = [`flowchart ${direction}`];
+
+  // Emit classDef lines first so they appear at the top — canonicalize()
+  // sorts contiguous classDef runs alphabetically anyway, so position
+  // is canonical-equivalent regardless.
+  for (const cd of classDefs) {
+    lines.push(`classDef ${cd.name} ${cd.cssText}`);
+  }
 
   // Group nodes by their drawio parent cell id.
   const nodesByParent = new Map<string, DrawioCell[]>();
@@ -226,6 +297,18 @@ export function drawioToMermaid(xml: string, type: DiagramType): ReverseConversi
     }
     const arrow = edgeArrow(classifyEdgeStyle(e.style), e.value);
     lines.push(`${srcId} ${arrow} ${tgtId}`);
+  }
+
+  // Class assignments. Emit `class <id> <className>` for every node
+  // that carries a `data-tw-class` attribute. We collect these after
+  // the structural lines so the resulting Mermaid is readable; the
+  // canonicalize() pass doesn't sort `class` lines explicitly, but
+  // the order is deterministic by `ordered` and the identifier remap
+  // is stable.
+  for (const n of ordered) {
+    if (!n.className) continue;
+    const id = mermaidIdFor.get(n.id) ?? n.id;
+    lines.push(`class ${id} ${n.className}`);
   }
 
   return { text: lines.join('\n'), notes };

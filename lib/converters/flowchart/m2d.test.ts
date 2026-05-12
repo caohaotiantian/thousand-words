@@ -1,7 +1,7 @@
 /**
  * Acceptance A5 (flowchart row) — Mermaid → draw.io conversion.
  *
- * Runs the 12 flowchart fixtures from `__fixtures__/m2d/` and asserts,
+ * Runs the flowchart fixtures from `__fixtures__/m2d/` and asserts,
  * per A5 (i)-(v):
  *   (i)   produced XML is well-formed (starts with `<mxfile>`, contains
  *         `<mxGraphModel>`).
@@ -9,6 +9,13 @@
  *   (iii) expected `value` text (HTML-decoded).
  *   (iv)  parent-child preserved for subgraphs.
  *   (v)   `notes[]` is an array (may be empty).
+ *
+ * The original Phase 7 round 1 set was 12 fixtures (`01-…12-`); the
+ * round-2 expansion adds 11 more fixtures (`13-…23-`) covering the
+ * A5 constructs flagged by review as uncovered: asymmetric / hexagon /
+ * cylinder shapes, the no-arrow link, thick-labelled edges, the BT and
+ * RL directions, classDef + class, `<br/>` multi-line text, pipe-style
+ * edge labels, and `%%` comment lines.
  */
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
@@ -33,6 +40,7 @@ interface CellInfo {
   value: string | null;
   style: string | null;
   parent: string | null;
+  className: string | null;
 }
 
 function parseCells(xml: string): CellInfo[] {
@@ -49,6 +57,7 @@ function parseCells(xml: string): CellInfo[] {
     value: c.getAttribute('value') ?? null,
     style: c.getAttribute('style') ?? null,
     parent: c.getAttribute('parent') ?? null,
+    className: c.getAttribute('data-tw-class') ?? null,
   }));
 }
 
@@ -180,5 +189,115 @@ describe('flowchart Mermaid → draw.io (A5)', () => {
     expect(Array.isArray(notes)).toBe(true);
     // Direction is stored in a comment so d2m can recover it.
     expect(xml).toContain('LR');
+  });
+
+  // ── round-2 additions: missing A5 constructs ────────────────────────
+
+  it('13-shape-asymmetric: A>Asymmetric] uses trapezoid style', () => {
+    const { xml, notes } = mermaidToDrawio(read('13-shape-asymmetric.mmd'));
+    expect(Array.isArray(notes)).toBe(true);
+    const cells = parseCells(xml);
+    const a = vertexByValue(cells, 'Asymmetric');
+    expect(a).toBeDefined();
+    expect(a?.style ?? '').toMatch(/shape=trapezoid/);
+  });
+
+  it('14-shape-hexagon: A{{Hexagon}} uses hexagon style', () => {
+    const { xml, notes } = mermaidToDrawio(read('14-shape-hexagon.mmd'));
+    expect(Array.isArray(notes)).toBe(true);
+    const cells = parseCells(xml);
+    const a = vertexByValue(cells, 'Hexagon');
+    expect(a).toBeDefined();
+    expect(a?.style ?? '').toMatch(/shape=hexagon/);
+  });
+
+  it('15-shape-cylinder: A[(Cylinder)] uses cylinder style', () => {
+    const { xml, notes } = mermaidToDrawio(read('15-shape-cylinder.mmd'));
+    expect(Array.isArray(notes)).toBe(true);
+    const cells = parseCells(xml);
+    const a = vertexByValue(cells, 'Cylinder');
+    expect(a).toBeDefined();
+    expect(a?.style ?? '').toMatch(/shape=cylinder/);
+  });
+
+  it('16-no-arrow: A --- B yields endArrow=none', () => {
+    const { xml, notes } = mermaidToDrawio(read('16-no-arrow.mmd'));
+    expect(Array.isArray(notes)).toBe(true);
+    const cells = parseCells(xml);
+    const edge = cells.find((c) => c.edge);
+    expect(edge).toBeDefined();
+    expect(edge?.style ?? '').toMatch(/endArrow=none/);
+  });
+
+  it('17-thick-labelled: A == "hello" ==> B yields strokeWidth=2 + label', () => {
+    const { xml, notes } = mermaidToDrawio(read('17-thick-labelled.mmd'));
+    expect(Array.isArray(notes)).toBe(true);
+    const cells = parseCells(xml);
+    const edge = cells.find((c) => c.edge);
+    expect(edge).toBeDefined();
+    expect(edge?.style ?? '').toMatch(/strokeWidth=2/);
+    expect(edge?.value).toBe('hello');
+  });
+
+  it('18-direction-bt: flowchart BT records direction', () => {
+    const { xml, notes } = mermaidToDrawio(read('18-direction-bt.mmd'));
+    expect(Array.isArray(notes)).toBe(true);
+    expect(xml).toContain('BT');
+  });
+
+  it('19-direction-rl: flowchart RL records direction', () => {
+    const { xml, notes } = mermaidToDrawio(read('19-direction-rl.mmd'));
+    expect(Array.isArray(notes)).toBe(true);
+    expect(xml).toContain('RL');
+  });
+
+  it('20-classdef: classDef red + class A red merges fillColor on cell', () => {
+    const { xml, notes } = mermaidToDrawio(read('20-classdef.mmd'));
+    expect(Array.isArray(notes)).toBe(true);
+    const cells = parseCells(xml);
+    const a = vertexByValue(cells, 'A');
+    expect(a).toBeDefined();
+    // class preset CSS `fill:#fbb,stroke:#900` becomes drawio
+    // `fillColor=#fbb;strokeColor=#900;` merged onto the cell's style.
+    expect(a?.style ?? '').toMatch(/fillColor=#fbb/);
+    expect(a?.style ?? '').toMatch(/strokeColor=#900/);
+    // Preset name is preserved on a tw-data attribute so d2m can re-emit
+    // the `class A red` line.
+    expect(a?.className).toBe('red');
+    // The classDef declaration is preserved in a tw:classDef comment.
+    expect(xml).toMatch(/tw:classDef red fill:#fbb,stroke:#900/);
+  });
+
+  it('21-multiline-br: A[Line one<br/>Line two] preserves <br/> in value', () => {
+    const { xml, notes } = mermaidToDrawio(read('21-multiline-br.mmd'));
+    expect(Array.isArray(notes)).toBe(true);
+    const cells = parseCells(xml);
+    // `<br/>` is XML-escaped to `&lt;br/&gt;` in the raw XML attribute;
+    // after node-html-parser's getAttribute we receive the decoded form.
+    const a = cells.find((c) => c.vertex && (c.value ?? '').includes('Line one'));
+    expect(a).toBeDefined();
+    expect(a?.value).toBe('Line one<br/>Line two');
+  });
+
+  it('22-pipe-edge-label: A -->|hello world| B sets edge value to "hello world"', () => {
+    const { xml, notes } = mermaidToDrawio(read('22-pipe-edge-label.mmd'));
+    expect(Array.isArray(notes)).toBe(true);
+    const cells = parseCells(xml);
+    const a = vertexByValue(cells, 'A');
+    const b = vertexByValue(cells, 'B');
+    const edge = cells.find((c) => c.edge && c.source === a?.id && c.target === b?.id);
+    expect(edge).toBeDefined();
+    expect(edge?.value).toBe('hello world');
+  });
+
+  it('23-comment-lines: %% lines are silently dropped (no notes entries)', () => {
+    const { xml, notes } = mermaidToDrawio(read('23-comment-lines.mmd'));
+    expect(Array.isArray(notes)).toBe(true);
+    expect(notes).toEqual([]);
+    const cells = parseCells(xml);
+    const a = vertexByValue(cells, 'A');
+    const b = vertexByValue(cells, 'B');
+    const edge = cells.find((c) => c.edge && c.source === a?.id && c.target === b?.id);
+    expect(edge).toBeDefined();
   });
 });

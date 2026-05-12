@@ -5,14 +5,22 @@
  * Steps:
  *  1. Strip leading/trailing whitespace from each line.
  *  2. Drop comment lines (`%%` prefix) and empty lines.
- *  3. Replace every node identifier with `A, B, C, …` in first-occurrence
- *     order. Identifiers are extracted from edges and standalone shape
- *     definitions; reserved tokens (`flowchart`, `graph`, `subgraph`,
- *     `end`, `classDef`, direction tokens, `class`) are preserved.
- *  4. For `classDef` lines: sort by their stringified content. For
- *     `subgraph` blocks: sort member lines (everything between `subgraph
- *     X` and `end`) by string order.
- *  5. Join with `\n`.
+ *  2b. Normalise edge syntax: in-arrow labelled forms
+ *      (`A -- text --> B`, `A == text ==> B`, `A -. text .-> B`)
+ *      are converted to the pipe-label form
+ *      (`A -->|text| B`, `A ==>|text| B`, `A -.->|text| B`). The
+ *      pipe form is the canonical labelled edge syntax — it
+ *      round-trips uniformly across solid/dashed/thick/noarrow
+ *      because the d2m emitter produces it for every label.
+ *  2c. Split chained edges (`A --> B --> C`) into single-pair lines.
+ *  3. Sort `classDef` blocks and `subgraph` member runs (steps 4+5
+ *     applied BEFORE step 5 below so identifier first-occurrence
+ *     order is canonical).
+ *  4. Replace every node identifier with a stable id derived from
+ *     the alphabetical order of FIRST occurrence (`A, B, C, …`).
+ *  5. Re-sort classDef/subgraph runs (the post-remap pass; sort
+ *     keys depend on remapped ids).
+ *  6. Join with `\n`.
  *
  * Implementation is intentionally conservative — for any construct we
  * don't recognise (e.g. `style` lines, `linkStyle`, `click`) we preserve
@@ -58,14 +66,6 @@ function nthIdentifier(n: number): string {
  */
 const ID_RE = /\b([A-Za-z_][A-Za-z0-9_]*)\b/g;
 
-/**
- * Set of "first word" tokens that introduce a non-edge/non-shape line.
- * When we see one of these as the FIRST word we don't try to remap
- * identifiers in that line's body (except in a few specific cases like
- * `subgraph X` where `X` may be a member id — we leave subgraph names
- * untouched because they are not addressable as edge endpoints in the
- * subset we support).
- */
 function isHeaderLine(line: string): boolean {
   const first = line.split(/\s+/)[0];
   return first === 'flowchart' || first === 'graph';
@@ -73,6 +73,10 @@ function isHeaderLine(line: string): boolean {
 
 function isClassDefLine(line: string): boolean {
   return line.startsWith('classDef ');
+}
+
+function isClassLine(line: string): boolean {
+  return line.startsWith('class ');
 }
 
 function isSubgraphStart(line: string): boolean {
@@ -87,10 +91,18 @@ function isSubgraphEnd(line: string): boolean {
  * Walk `lines` and collect node identifiers in first-occurrence order.
  * An "identifier" here is any bare token that is not a reserved word
  * and not a direction token. For flowchart, ids appear in edges
- * (`A --> B`), standalone shapes (`A[Box]`), and class/style assignments.
+ * (`A --> B`), standalone shapes (`A[Box]`), and class assignments.
  *
  * The header line (`flowchart TD`) is skipped entirely because its
- * direction token must not be remapped.
+ * direction token must not be remapped. classDef lines are skipped
+ * because the second token is a preset name (not a node identifier)
+ * and the rest is CSS, never node ids.
+ *
+ * Label-region stripping: we strip the contents of `[...]`, `(...)`,
+ * `{...}`, `"..."`, `|...|`, AND the asymmetric `>...]` and cylinder
+ * `[(...)]` forms so words inside labels are not mistaken for node
+ * ids. The order of strips matters — longest/most-specific forms
+ * first.
  */
 function collectIdentifiers(lines: string[]): Map<string, string> {
   const order: string[] = [];
@@ -100,18 +112,40 @@ function collectIdentifiers(lines: string[]): Map<string, string> {
     if (isClassDefLine(line)) continue;
     // Strip shape brackets to expose bare identifiers. We process the
     // pre-bracket part for ids and ignore label text inside brackets.
-    const stripped = line.replace(/\[[^\]]*\]/g, ' ')
+    // Order: longest/most-specific bracketing first so inner brackets
+    // don't get mis-matched.
+    const stripped = line
+      // `[(cylinder)]` — strip the entire `[(...)]` block as a unit so
+      // the inner `(...)` isn't treated as a round-shape decorator
+      // (which would otherwise leave `)]` lingering).
+      .replace(/\[\([^)]*\)\]/g, ' ')
+      // `{{hexagon}}` — same reason: prefer the longer pair.
+      .replace(/\{\{[^}]*\}\}/g, ' ')
+      // `[/parallelogram/]`
+      .replace(/\[\/[^/]*\/\]/g, ' ')
+      // `((circle))`
+      .replace(/\(\([^)]*\)\)/g, ' ')
+      // `[rect]`
+      .replace(/\[[^\]]*\]/g, ' ')
+      // `(round)`
       .replace(/\([^)]*\)/g, ' ')
+      // `{diamond}`
       .replace(/\{[^}]*\}/g, ' ')
-      .replace(/"[^"]*"/g, ' ');
+      // `"quoted label"`
+      .replace(/"[^"]*"/g, ' ')
+      // `|pipe label|` (edge-label alt syntax)
+      .replace(/\|[^|]*\|/g, ' ')
+      // `>asymmetric]` — open-rectangle shape. We strip from `>` to
+      // the matching `]`. This must run AFTER `[...]` so we don't
+      // accidentally swallow the `>` of `==>`/`-->` etc. — but those
+      // arrows always have `-` or `=` before the `>`. Use a regex
+      // that requires the `>` to NOT be preceded by `-` or `=`.
+      .replace(/(?<![-=])>[^\]]*\]/g, ' ');
     const matches = stripped.matchAll(ID_RE);
     for (const m of matches) {
       const tok = m[1];
       if (RESERVED.has(tok)) continue;
       if (DIRECTIONS.has(tok)) continue;
-      // Edge-style tokens like `o`/`x` would collide here but for the
-      // documented subset we never emit those alone. Skip pure
-      // arrowhead style words just in case.
       if (seen.has(tok)) continue;
       seen.add(tok);
       order.push(tok);
@@ -126,18 +160,41 @@ function collectIdentifiers(lines: string[]): Map<string, string> {
 
 /**
  * Apply the identifier mapping to a line. Replaces only bare-identifier
- * occurrences (outside of `"..."`, `[...]`, `(...)`, `{...}` label
- * regions). Inside label regions the original text is preserved.
+ * occurrences (outside of `"..."`, `[...]`, `(...)`, `{...}`, `|...|`
+ * label regions and outside of the `>...]` asymmetric-shape decorator).
+ * Inside label regions the original text is preserved.
  */
 function applyMapping(line: string, mapping: Map<string, string>): string {
+  // class lines: `class A,B,C name` — remap the comma list, preserve name.
+  if (isClassLine(line)) {
+    const rest = line.slice('class '.length);
+    // Split off the trailing preset name (last whitespace-separated token).
+    const m = /^([A-Za-z_][A-Za-z0-9_,\s]*?)\s+([A-Za-z_][A-Za-z0-9_]*)\s*$/.exec(rest);
+    if (m) {
+      const ids = m[1].split(',').map((s) => s.trim()).filter((s) => s.length > 0);
+      const name = m[2];
+      const mapped = ids.map((id) => mapping.get(id) ?? id);
+      return `class ${mapped.join(',')} ${name}`;
+    }
+    return line;
+  }
+
   // Walk char by char, toggling "inside label" state.
   let out = '';
   let i = 0;
   while (i < line.length) {
     const ch = line[i];
+    // Asymmetric shape decorator `>label]`: detect `>` NOT preceded by
+    // `-` or `=` (i.e. not part of an arrow `-->`/`==>`).
+    if (ch === '>' && i > 0 && line[i - 1] !== '-' && line[i - 1] !== '=' && line.indexOf(']', i + 1) !== -1) {
+      const close = line.indexOf(']', i + 1);
+      out += line.slice(i, close + 1);
+      i = close + 1;
+      continue;
+    }
     // Bracketed label region: copy verbatim until the matching close.
-    if (ch === '[' || ch === '(' || ch === '{' || ch === '"') {
-      const close = ch === '[' ? ']' : ch === '(' ? ')' : ch === '{' ? '}' : '"';
+    if (ch === '[' || ch === '(' || ch === '{' || ch === '"' || ch === '|') {
+      const close = ch === '[' ? ']' : ch === '(' ? ')' : ch === '{' ? '}' : ch === '"' ? '"' : '|';
       out += ch;
       i++;
       while (i < line.length && line[i] !== close) {
@@ -213,19 +270,51 @@ function applyOrderingNormalization(lines: string[]): string[] {
 }
 
 /**
+ * Normalise labelled-arrow syntax to the pipe-after form so the two
+ * Mermaid surface syntaxes canonicalize identically:
+ *
+ *   `A -- "hello" --> B`     →  `A -->|hello| B`
+ *   `A -- hello world --> B` →  `A -->|hello world| B`
+ *   `A == "hi" ==> B`        →  `A ==>|hi| B`
+ *   `A == hi ==> B`          →  `A ==>|hi| B`
+ *   `A -. dot .-> B`         →  `A -.->|dot| B`
+ *
+ * Quoted forms have their surrounding `"` stripped; unquoted forms
+ * are taken verbatim with surrounding whitespace collapsed.
+ */
+function normaliseLabelledArrows(line: string): string {
+  // Solid in-arrow: `-- "text" -->` / `-- text -->`.
+  line = line.replace(/--\s+"([^"]*)"\s+-->/g, (_full, label: string) => `-->|${label}|`);
+  line = line.replace(/--\s+([^"\s][^-]*?)\s+-->/g, (_full, label: string) => `-->|${label.trim()}|`);
+  // Thick: `== "text" ==>` / `== text ==>`.
+  line = line.replace(/==\s+"([^"]*)"\s+==>/g, (_full, label: string) => `==>|${label}|`);
+  line = line.replace(/==\s+([^"\s][^=]*?)\s+==>/g, (_full, label: string) => `==>|${label.trim()}|`);
+  // Dashed in-arrow: `-. "text" .->` / `-. text .->`.
+  line = line.replace(/-\.\s+"([^"]*)"\s+\.->/g, (_full, label: string) => `-.->|${label}|`);
+  line = line.replace(/-\.\s+([^"\s][^.]*?)\s+\.->/g, (_full, label: string) => `-.->|${label.trim()}|`);
+  return line;
+}
+
+/**
  * Normalize chained edges (`A --> B --> C`) into single-edge lines
  * (`A --> B` then `B --> C`) so round-trip comparison treats chained
  * and split forms as equivalent. Chains may carry edge labels and
  * various arrow styles — we use a simple regex split.
+ *
+ * This runs AFTER `normaliseLabelledArrows`, so all in-arrow labelled
+ * forms have already been rewritten to the pipe-after form. The arrow
+ * regex therefore only needs to recognise the bare arrows plus an
+ * optional trailing `|label|` clause.
  */
 function splitChainedEdges(line: string): string[] {
-  // Quick check: lines with no arrow are pass-through.
-  if (!/[-=.]>/.test(line)) return [line];
-  // Strategy: greedily split on arrow tokens, keeping the arrows so we
-  // can re-emit them. Recognised arrows: `-->`, `-.->`, `==>`, and the
-  // labelled `-- text -->` / `== text ==>` / `-. text .->` variants.
-  // We delimit edges by finding arrow positions in order.
-  const arrowRe = /\s*(?:--\s+(?:"[^"]*"|[^"\s][^-]*?)\s+-->|==\s+(?:"[^"]*"|[^"\s][^=]*?)\s+==>|==>|-\.->|-->)\s*/g;
+  // Quick check: lines with no arrow are pass-through. We accept any
+  // edge style — `-->`, `==>`, `-.->`, `---`.
+  if (!/(?:[-=.]->|---)/.test(line)) return [line];
+  // Recognise: `-->`, `==>`, `-.->`, `---`, each optionally followed by
+  // a pipe-label clause `|...|`. Order matters: longer/more-specific
+  // arrows first, and `---` must come AFTER `-->` (since `-->` is a
+  // longer match starting with `--`).
+  const arrowRe = /\s*(?:-->|==>|-\.->|---)(?:\s*\|[^|]*\|)?\s*/g;
   const parts: string[] = [];
   const arrows: string[] = [];
   let lastEnd = 0;
@@ -250,7 +339,11 @@ export function canonicalize(mermaid: string): string {
   // Step 2: drop empty + comment lines.
   lines = lines.filter((l) => l.length > 0 && !l.startsWith('%%'));
 
-  // Step 2b: split chained-edge lines into single-edge lines so chain
+  // Step 2b: rewrite in-arrow labelled edges to the pipe-after form so
+  // every labelled edge has the same surface syntax.
+  lines = lines.map((l) => normaliseLabelledArrows(l));
+
+  // Step 2c: split chained-edge lines into single-edge lines so chain
   // and split forms canonicalize identically.
   lines = lines.flatMap((l) => splitChainedEdges(l));
 

@@ -35,6 +35,18 @@ const FIXTURES = [
   '10-shape-parallelogram.mmd',
   '11-multi-edge.mmd',
   '12-direction-lr.mmd',
+  // ── round-2 additions ───────────────────────────────────────────────
+  '13-shape-asymmetric.mmd',
+  '14-shape-hexagon.mmd',
+  '15-shape-cylinder.mmd',
+  '16-no-arrow.mmd',
+  '17-thick-labelled.mmd',
+  '18-direction-bt.mmd',
+  '19-direction-rl.mmd',
+  '20-classdef.mmd',
+  '21-multiline-br.mmd',
+  '22-pipe-edge-label.mmd',
+  '23-comment-lines.mmd',
 ];
 
 describe('flowchart round-trip (A6)', () => {
