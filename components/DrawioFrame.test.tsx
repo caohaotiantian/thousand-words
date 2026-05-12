@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, render } from '@testing-library/react';
 import { DrawioFrame } from './DrawioFrame';
 
-const EMBED_ORIGIN = 'https://embed.diagrams.net';
+const EMBED_ORIGIN = window.location.origin;
 
 function getIframe(container: HTMLElement): HTMLIFrameElement {
   const el = container.querySelector<HTMLIFrameElement>(
@@ -28,13 +28,13 @@ afterEach(() => {
 });
 
 describe('DrawioFrame mount + postMessage handshake (T6.1)', () => {
-  it("renders an iframe whose src starts with the embed.diagrams.net JSON-proto URL", () => {
+  it('renders an iframe whose src points at the vendored /drawio/ JSON-proto URL', () => {
     const { container } = render(
       <DrawioFrame xml="<mxfile/>" onSave={() => {}} />,
     );
     const iframe = getIframe(container);
-    expect(iframe.getAttribute('src') ?? '').toMatch(
-      /^https:\/\/embed\.diagrams\.net\/\?embed=1&proto=json/,
+    expect(iframe.getAttribute('src') ?? '').toBe(
+      '/drawio/index.html?embed=1&proto=json',
     );
   });
 

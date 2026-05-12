@@ -3,7 +3,7 @@
  *
  * For each chart-like Mermaid type AND the unknown sentinel
  * `flubdiagram`, the CodeFallback rendered DOM:
- *  - DOES NOT contain `iframe[src*='embed.diagrams.net']` (no canvas).
+ *  - DOES NOT contain `iframe[src*='/drawio/']` (no canvas).
  *  - DOES contain a `<textarea data-testid='mermaid-code'>`.
  *  - DOES contain a `[data-testid='mermaid-preview']` host element.
  *
@@ -47,7 +47,7 @@ describe('CodeFallback (A12 code-editor-path rows)', () => {
         <CodeFallback mermaid={`stub for ${type}`} onChange={() => {}} diagramType={type} />,
       );
 
-      expect(container.querySelector("iframe[src*='embed.diagrams.net']")).toBeNull();
+      expect(container.querySelector("iframe[src*='/drawio/']")).toBeNull();
       expect(container.querySelector("textarea[data-testid='mermaid-code']")).not.toBeNull();
       expect(container.querySelector("[data-testid='mermaid-preview']")).not.toBeNull();
 

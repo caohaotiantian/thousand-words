@@ -9,7 +9,7 @@ describe('buildCsp', () => {
     const required = [
       "script-src 'self'",
       "worker-src 'self' blob:",
-      'frame-src https://embed.diagrams.net',
+      "frame-src 'self'",
       "connect-src 'self'",
       'https://api.anthropic.com https://api.openai.com',
     ];

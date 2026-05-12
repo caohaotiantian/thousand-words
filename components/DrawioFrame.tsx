@@ -9,23 +9,28 @@ import {
   type ReactElement,
 } from 'react';
 
-/**
- * DrawioFrame — embeds the hosted draw.io editor and speaks the JSON
- * postMessage protocol described in design §K2 Table T2.
- *
- * Outbound channel: `iframe.contentWindow.postMessage`. Inbound channel:
- * `window` `message` events filtered by `event.origin === EMBED_ORIGIN`.
- * `viewer.diagrams.net` and `app.diagrams.net` are NOT whitelisted (§K2).
- *
- * The exportSvg API is exposed via `forwardRef` + `useImperativeHandle`:
- * the host obtains a handle, calls `handle.exportSvg(xml)`, and receives a
- * Promise that resolves when the iframe replies with the data URL. This
- * keeps the postMessage protocol fully encapsulated inside DrawioFrame.
- */
+// DrawioFrame — embeds the vendored draw.io editor and speaks the JSON
+// postMessage protocol from design §K2 Table T2.
+//
+// The webapp is served same-origin from /drawio/ (vendored at npm install
+// time by tools/install-drawio.mjs). Inbound `message` events are filtered
+// by `event.origin === window.location.origin`; outbound postMessages use
+// the same origin as `targetOrigin`. This means no third-party trust
+// boundary at runtime (R1/R12 mitigations are stronger than the hosted
+// design originally assumed).
+//
+// `exportSvg` is exposed via forwardRef + useImperativeHandle: the host
+// obtains a handle, calls `handle.exportSvg(xml)`, and receives a Promise
+// that resolves when the iframe replies with the SVG data URL.
 
-const EMBED_ORIGIN = 'https://embed.diagrams.net';
-const EMBED_URL = `${EMBED_ORIGIN}/?embed=1&proto=json`;
+export const EMBED_URL = '/drawio/index.html?embed=1&proto=json';
 const INIT_TIMEOUT_MS = 10_000;
+
+function getOrigin(): string {
+  // Safe under jsdom and the browser; SSR returns the empty string which
+  // makes postMessage / origin comparisons no-op until hydration.
+  return typeof window === 'undefined' ? '' : window.location.origin;
+}
 
 export interface DrawioFrameProps {
   /** Full `<mxfile>` document to load into the editor on `init`. */
@@ -108,7 +113,7 @@ function DrawioFrameImpl(
   function postToIframe(message: unknown): void {
     const cw = iframeRef.current?.contentWindow;
     if (!cw) return;
-    cw.postMessage(JSON.stringify(message), EMBED_ORIGIN);
+    cw.postMessage(JSON.stringify(message), getOrigin());
   }
 
   useImperativeHandle(
@@ -129,8 +134,9 @@ function DrawioFrameImpl(
       onTimeoutRef.current?.();
     }, INIT_TIMEOUT_MS);
 
+    const expectedOrigin = getOrigin();
     function handler(event: MessageEvent): void {
-      if (event.origin !== EMBED_ORIGIN) return;
+      if (event.origin !== expectedOrigin) return;
       const msg = parseInbound(event.data);
       if (msg === null) return;
       switch (msg.event) {

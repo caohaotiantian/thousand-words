@@ -33,3 +33,6 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# vendored draw.io webapp (fetched by tools/install-drawio.mjs on npm install)
+public/drawio/

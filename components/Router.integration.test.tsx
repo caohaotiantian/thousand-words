@@ -7,7 +7,7 @@
  *    (`iframe[data-testid='drawio-frame']`).
  *  - DrawioFrame attaches a `message` listener on `window` (spy on
  *    `window.addEventListener`).
- *  - On a synthetic `init` message from the embed.diagrams.net origin,
+ *  - On a synthetic `init` message from the same-origin /drawio/ iframe,
  *    the iframe receives a `load` postMessage with the stub XML.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -15,7 +15,7 @@ import { act, cleanup, render } from '@testing-library/react';
 import { Router } from './Router';
 import type { Converter, ConverterRegistry, DiagramType } from '@/lib/converters/registry';
 
-const EMBED_ORIGIN = 'https://embed.diagrams.net';
+const EMBED_ORIGIN = window.location.origin;
 const STUB_XML = '<mxfile><diagram>STUB</diagram></mxfile>';
 
 const STUB_CONVERTER: Converter = {
@@ -50,8 +50,8 @@ describe('Router integration with real DrawioFrame (T6.5)', () => {
       "iframe[data-testid='drawio-frame']",
     );
     expect(iframe).not.toBeNull();
-    expect(iframe?.getAttribute('src') ?? '').toMatch(
-      /^https:\/\/embed\.diagrams\.net\/\?embed=1&proto=json/,
+    expect(iframe?.getAttribute('src') ?? '').toBe(
+      '/drawio/index.html?embed=1&proto=json',
     );
 
     const messageAttachments = addSpy.mock.calls.filter(

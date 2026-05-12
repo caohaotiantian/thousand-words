@@ -48,7 +48,7 @@ vi.mock('mermaid', () => ({
 import Page from './page';
 import { triggerDownload } from '@/lib/svg';
 
-const EMBED_ORIGIN = 'https://embed.diagrams.net';
+const EMBED_ORIGIN = window.location.origin;
 
 /**
  * Synthetic edited mxfile carrying an extra rectangular node whose label
@@ -131,8 +131,8 @@ describe('app/page — A10 end-to-end happy path', () => {
 
     // Wait for Router to mount the DrawioFrame after `mermaid` state is set.
     const iframe = await screen.findByTestId<HTMLIFrameElement>('drawio-frame');
-    expect(iframe.getAttribute('src') ?? '').toMatch(
-      /^https:\/\/embed\.diagrams\.net\/\?embed=1&proto=json/,
+    expect(iframe.getAttribute('src') ?? '').toBe(
+      '/drawio/index.html?embed=1&proto=json',
     );
 
     // ---- Step 3: drive init → assert host posts {action:'load', xml:'<mxfile...'} ----

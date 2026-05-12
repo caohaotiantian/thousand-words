@@ -10,7 +10,7 @@ import { act, cleanup, render } from '@testing-library/react';
 import { createRef } from 'react';
 import { DrawioFrame, type DrawioFrameHandle } from './DrawioFrame';
 
-const EMBED_ORIGIN = 'https://embed.diagrams.net';
+const EMBED_ORIGIN = window.location.origin;
 
 function getIframe(container: HTMLElement): HTMLIFrameElement {
   const el = container.querySelector<HTMLIFrameElement>(

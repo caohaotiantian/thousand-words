@@ -4,7 +4,7 @@
  * Constructs a fixture registry with only `flowchart` implemented and a
  * stub converter, then asserts:
  *  - Canvas path: `Router diagramType='flowchart'` renders an
- *    `iframe[src*='embed.diagrams.net']` and, on the iframe's `init`
+ *    `iframe[src*='/drawio/']` and, on the iframe's `init`
  *    handshake, the host posts back a `load` action carrying the XML
  *    returned by the stub converter. (Phase 5 originally checked a
  *    placeholder `data-xml` attribute; Phase 6 swaps in the real
@@ -52,7 +52,7 @@ describe('Router (A12)', () => {
     );
 
     const iframe = container.querySelector<HTMLIFrameElement>(
-      "iframe[src*='embed.diagrams.net']",
+      "iframe[src*='/drawio/']",
     );
     expect(iframe).not.toBeNull();
     expect(container.querySelector("textarea[data-testid='mermaid-code']")).toBeNull();
@@ -67,7 +67,7 @@ describe('Router (A12)', () => {
       window.dispatchEvent(
         new MessageEvent('message', {
           data: { event: 'init' },
-          origin: 'https://embed.diagrams.net',
+          origin: window.location.origin,
         }),
       );
     });
@@ -89,7 +89,7 @@ describe('Router (A12)', () => {
       />,
     );
 
-    expect(container.querySelector("iframe[src*='embed.diagrams.net']")).toBeNull();
+    expect(container.querySelector("iframe[src*='/drawio/']")).toBeNull();
     expect(container.querySelector("textarea[data-testid='mermaid-code']")).not.toBeNull();
     expect(container.querySelector("[data-testid='mermaid-preview']")).not.toBeNull();
 
