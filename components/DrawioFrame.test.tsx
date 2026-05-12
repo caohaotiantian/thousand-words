@@ -1,15 +1,9 @@
-/**
- * Phase 6 — DrawioFrame postMessage handshake (design §K2 Table T2, R1).
- *
- * Covers T6.1 (mount, init→load, save, autosave, timeout, origin guard) and
- * T6.3 (exportSvg imperative-ref API; see comment block above the test for
- * the chosen pattern).
- */
+// Phase 6 T6.1 — DrawioFrame postMessage handshake (design §K2 T2, R1).
+// T6.3 exportSvg coverage lives in ExportSvg.test.tsx.
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, render } from '@testing-library/react';
-import { createRef } from 'react';
-import { DrawioFrame, type DrawioFrameHandle } from './DrawioFrame';
+import { DrawioFrame } from './DrawioFrame';
 
 const EMBED_ORIGIN = 'https://embed.diagrams.net';
 
@@ -141,43 +135,3 @@ describe('DrawioFrame mount + postMessage handshake (T6.1)', () => {
   });
 });
 
-/**
- * T6.3 — export-SVG path.
- *
- * The chosen pattern is `forwardRef` + `useImperativeHandle` exposing
- * `exportSvg(xml): Promise<string>`. The host obtains the handle via a
- * `useRef<DrawioFrameHandle>` and calls `ref.current.exportSvg(...)` when
- * the user clicks Download SVG. This keeps the postMessage protocol local
- * to DrawioFrame (the host never touches `contentWindow`).
- */
-describe('DrawioFrame.exportSvg (T6.3)', () => {
-  it("posts {action:'export', format:'xmlsvg', xml} and resolves the promise on the matching iframe reply", async () => {
-    const ref = createRef<DrawioFrameHandle>();
-    const { container } = render(
-      <DrawioFrame ref={ref} xml="<mxfile/>" onSave={() => {}} />,
-    );
-    const iframe = getIframe(container);
-    const cw = iframe.contentWindow;
-    if (cw === null) throw new Error('iframe.contentWindow is null in jsdom');
-    const postSpy = vi.spyOn(cw, 'postMessage');
-
-    if (ref.current === null) throw new Error('DrawioFrame handle was not attached');
-    const xmlToExport = '<mxfile><diagram>EXPORT</diagram></mxfile>';
-    const pending = ref.current.exportSvg(xmlToExport);
-
-    expect(postSpy).toHaveBeenCalledTimes(1);
-    const [payload] = postSpy.mock.calls[0] as [unknown, string];
-    const decoded =
-      typeof payload === 'string' ? (JSON.parse(payload) as unknown) : payload;
-    expect(decoded).toEqual({
-      action: 'export',
-      format: 'xmlsvg',
-      xml: xmlToExport,
-    });
-
-    const dataUrl = 'data:image/svg+xml;base64,PHN2Zy8+';
-    dispatchMessage({ event: 'export', format: 'xmlsvg', data: dataUrl });
-
-    await expect(pending).resolves.toBe(dataUrl);
-  });
-});
