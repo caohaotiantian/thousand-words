@@ -2,7 +2,7 @@
 
 Slug: `thousand-words`
 Status: closed
-Closing-commit: pending-final-commit
+Closing-commit: fe8fdbc
 Closed-on: 2026-05-12
 Deferred: none
 Owner: caohaotiantian@gmail.com
