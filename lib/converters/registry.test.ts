@@ -1,0 +1,76 @@
+/**
+ * Acceptance A14 — converter registry.
+ *
+ * Two assertions:
+ *  (1) `isConverterImplemented` returns true when a type is in the
+ *      registry's `implemented` set, false otherwise. Phase 5 ships no
+ *      per-type converter so the default registry is empty.
+ *  (2) `DEFAULT_REGISTRY.implemented` exactly equals the union of
+ *      `SUPPORTED_TYPES` exported from every subfolder of
+ *      `lib/converters/` (excluding the registry module itself and
+ *      `canonical.ts`). Phase 5 has no per-type folder yet, so the
+ *      expected union is the empty set. The directory walk is
+ *      implemented here in the test so a per-type Phase only needs to
+ *      drop a `<folder>/index.ts` exporting `SUPPORTED_TYPES` to
+ *      participate.
+ */
+import { readdirSync, statSync, existsSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vitest';
+import {
+  DEFAULT_REGISTRY,
+  isConverterImplemented,
+  type DiagramType,
+} from './registry';
+
+const CONVERTERS_DIR = dirname(fileURLToPath(import.meta.url));
+
+/**
+ * Walk subfolders of `lib/converters/` and accumulate `SUPPORTED_TYPES`
+ * from every `index.ts` they expose. Folder names are not consulted —
+ * the export is the source of truth (so e.g. `c4/` can register all
+ * five C4 tokens).
+ */
+async function discoverSupportedTypes(): Promise<Set<DiagramType>> {
+  const expected = new Set<DiagramType>();
+  const entries = readdirSync(CONVERTERS_DIR);
+  for (const entry of entries) {
+    const abs = join(CONVERTERS_DIR, entry);
+    if (!statSync(abs).isDirectory()) continue;
+    const indexPath = join(abs, 'index.ts');
+    if (!existsSync(indexPath)) continue;
+    // Vite/Vitest resolves bare relative paths from the test file location.
+    const mod = (await import(`./${entry}/index.ts`)) as {
+      SUPPORTED_TYPES?: ReadonlyArray<DiagramType>;
+    };
+    for (const t of mod.SUPPORTED_TYPES ?? []) {
+      expected.add(t);
+    }
+  }
+  return expected;
+}
+
+describe('converter registry', () => {
+  it('isConverterImplemented reflects the registry implemented set', () => {
+    // Default registry — Phase 5 ships empty.
+    expect(isConverterImplemented('flowchart')).toBe(false);
+
+    // Inject a fixture registry with `flowchart` implemented.
+    const reg = {
+      implemented: new Set<DiagramType>(['flowchart']),
+      getConverter: () => {
+        throw new Error('not used in this assertion');
+      },
+    };
+    expect(isConverterImplemented('flowchart', reg)).toBe(true);
+    expect(isConverterImplemented('mindmap', reg)).toBe(false);
+  });
+
+  it('DEFAULT_REGISTRY.implemented equals the union of SUPPORTED_TYPES across subfolders', async () => {
+    const expected = await discoverSupportedTypes();
+    // Phase 5: no per-type folder yet.
+    expect(expected.size).toBe(0);
+    expect(DEFAULT_REGISTRY.implemented).toEqual(expected);
+  });
+});
