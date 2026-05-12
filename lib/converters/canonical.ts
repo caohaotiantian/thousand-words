@@ -333,6 +333,19 @@ function splitChainedEdges(line: string): string[] {
 }
 
 export function canonicalize(mermaid: string): string {
+  // mindmap dispatch must run BEFORE the per-line trim because the
+  // mindmap canonical-form parser needs each line's leading-whitespace
+  // indent. We peek at the first non-blank line, and if it's
+  // `mindmap` we hand the raw lines (sans CRLF normalisation) to the
+  // mindmap-specific branch.
+  const rawLines = mermaid.split(/\r?\n/);
+  for (const l of rawLines) {
+    const t = l.trim();
+    if (t.length === 0 || t.startsWith('%%')) continue;
+    if (t === 'mindmap') return canonicalizeMindmap(rawLines);
+    break;
+  }
+
   // Step 1: split + per-line trim.
   let lines = mermaid.split(/\r?\n/).map((l) => l.trim());
 
@@ -1267,5 +1280,108 @@ function canonicalizeC4(lines: string[]): string {
   const map = buildC4IdMap(scope.items);
   const out: string[] = [header];
   emitC4Scope(scope.items, map, out);
+  return out.join('\n');
+}
+
+// ─── mindmap canonical branch ───────────────────────────────────────────────
+
+/**
+ * mindmap canonical form (design §K3a mindmap row, §A6).
+ *
+ * Goals (per the Phase 15 implementation directive):
+ *  - Normalise indentation to a single canonical (2 spaces per level).
+ *  - Sort siblings within each parent alphabetically by label —
+ *    Mermaid mindmap does not constrain sibling order, so two diagrams
+ *    that differ only on sibling ordering must canonicalize equal.
+ *  - Trim whitespace; drop blanks and comments.
+ *  - Preserve shape decorations on each node verbatim (the trailing
+ *    `((Circle))` / `(Round)` / `[Square]` / `{{Hex}}` / `))Cloud((` /
+ *    `)Bang(` decoration distinguishes the visual shape and must NOT
+ *    normalise across).
+ *
+ * Implementation: walk the raw lines, compute indent for each
+ * non-blank line, build a tree by maintaining an indent-keyed stack
+ * (same algorithm as `m2d.ts` parser). Then DFS-emit each node with
+ * `'  '.repeat(depth)` indent, sorting children alphabetically by
+ * their full trimmed text just before recursion.
+ *
+ * No identifier remapping — mindmap identifiers are usually the label
+ * text itself and are short, meaningful, and not used as edge
+ * endpoints (mindmap has no edges), so a remap would only obscure
+ * diffs without buying equivalence.
+ */
+
+interface MindmapCanonNode {
+  /** Trimmed line text WITH the original shape decoration intact. */
+  text: string;
+  children: MindmapCanonNode[];
+}
+
+function indentOfLine(line: string): number {
+  let n = 0;
+  for (const ch of line) {
+    if (ch === ' ') n++;
+    else if (ch === '\t') n += 2;
+    else break;
+  }
+  return n;
+}
+
+function canonicalizeMindmap(rawLines: string[]): string {
+  // Skip the `mindmap` header — find the first non-blank line; the
+  // canonical output always starts with `mindmap`.
+  let i = 0;
+  while (i < rawLines.length) {
+    const t = rawLines[i].trim();
+    if (t.length === 0 || t.startsWith('%%')) {
+      i++;
+      continue;
+    }
+    if (t === 'mindmap') {
+      i++;
+    }
+    break;
+  }
+
+  let root: MindmapCanonNode | null = null;
+  // Stack of (indent, node) for active ancestors.
+  const stack: Array<{ indent: number; node: MindmapCanonNode }> = [];
+
+  for (; i < rawLines.length; i++) {
+    const raw = rawLines[i];
+    const trimmed = raw.trim();
+    if (trimmed.length === 0) continue;
+    if (trimmed.startsWith('%%')) continue;
+
+    const indent = indentOfLine(raw);
+    const node: MindmapCanonNode = { text: trimmed, children: [] };
+
+    if (root === null) {
+      root = node;
+      stack.push({ indent, node });
+      continue;
+    }
+    while (stack.length > 0 && stack[stack.length - 1].indent >= indent) {
+      stack.pop();
+    }
+    if (stack.length === 0) {
+      // Multiple roots; attach as a child of the existing root to
+      // preserve content (the d2m emitter does the same).
+      root.children.push(node);
+      stack.push({ indent: 0, node: root });
+      stack.push({ indent, node });
+      continue;
+    }
+    stack[stack.length - 1].node.children.push(node);
+    stack.push({ indent, node });
+  }
+
+  const out: string[] = ['mindmap'];
+  function walk(node: MindmapCanonNode, depth: number): void {
+    out.push(`${'  '.repeat(depth)}${node.text}`);
+    const sorted = [...node.children].sort((a, b) => a.text.localeCompare(b.text));
+    for (const c of sorted) walk(c, depth + 1);
+  }
+  if (root !== null) walk(root, 1);
   return out.join('\n');
 }
