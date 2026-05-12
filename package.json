@@ -1,0 +1,41 @@
+{
+  "name": "thousand-words",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "next lint",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest"
+  },
+  "dependencies": {
+    "next": "15.5.18",
+    "react": "19.2.6",
+    "react-dom": "19.2.6",
+    "mermaid": "~11.4.1",
+    "@mermaid-js/parser": "~0.3.0",
+    "elkjs": "~0.9.3",
+    "pdfjs-dist": "~4.0.379",
+    "node-html-parser": "~6.1.13",
+    "tailwindcss": "~3.4.17",
+    "postcss": "~8.5.6",
+    "autoprefixer": "~10.4.21"
+  },
+  "devDependencies": {
+    "typescript": "~5.7.3",
+    "vitest": "~3.2.4",
+    "@vitejs/plugin-react": "~5.0.4",
+    "@testing-library/react": "~16.3.0",
+    "@testing-library/jest-dom": "~6.9.1",
+    "jsdom": "~29.0.0",
+    "eslint": "~9.18.0",
+    "@eslint/eslintrc": "~3.3.5",
+    "eslint-config-next": "15.5.18",
+    "prettier": "~3.8.3",
+    "@types/react": "~19.2.6",
+    "@types/react-dom": "~19.2.3",
+    "@types/node": "~24.0.0"
+  }
+}
