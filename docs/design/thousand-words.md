@@ -301,7 +301,7 @@ implementer can start without further design work.
 
 | Mermaid type | draw.io shape style (Mermaid → draw.io) | Notes |
 |---|---|---|
-| `flowchart` / `graph` | rectangle `rounded=0`, ellipse, rhombus, hexagon, parallelogram from the `general` library; edges as `endArrow=classic` or `dashed=1`; subgraphs as `swimlane` containers | Direction `TD/LR/BT/RL` becomes a layout hint stored in the diagram comment; initial `mxGeometry` positions are computed by an `elkjs` layered (Sugiyama) pass during Mermaid→drawio conversion (see §5 dependencies, D-list does not require a separate Deliverable: `elkjs` is bundled inside D5) |
+| `flowchart` / `graph` | rectangle `rounded=0`, ellipse, rhombus, hexagon, parallelogram from the `general` library; edges as `endArrow=classic` or `dashed=1`; subgraphs as `swimlane` containers | Direction `TD/LR/BT/RL` becomes a layout hint stored in the diagram comment; initial `mxGeometry` positions are computed by a deterministic grid layout within the synchronous `Converter.mermaidToDrawio` contract. drawio re-lays out interactively after load if the user prefers. (Layout fidelity is not asserted by A5 or A6.) |
 | `sequenceDiagram` | `umlLifeline` from `uml` library for participants; `endArrow=classic`/`endArrow=open`/`dashed=1` for sync/async; vertical Y position encodes message order | Self-messages encoded as edge with same source/target and `entryX/exitX` offsets |
 | `classDiagram` | `umlClass` from `uml` library with `members` populated; relations as `<|--` → `endArrow=block`, `*--` → `endArrow=diamondThin;startFill=1`, `o--` → `endArrow=diamondThin;startFill=0` | Generics rendered as part of class name string |
 | `stateDiagram-v2` | `umlState` from `uml` library; initial/final states as `start1`/`end1`; composite states as `swimlane` containers | Choice nodes as `mxgraph.flowchart.decision` |
@@ -572,9 +572,6 @@ switch in `lib/ai/client.ts`.
   obtain typed ASTs from Mermaid text. The `mermaid` package's
   own `parse()` is validation-only; the converters depend on the
   separate parser package for AST traversal.
-- `elkjs` npm package (`~0.9.0`) for initial node-layout in
-  Mermaid→drawio conversion (D5; layered/Sugiyama only, no other
-  layouts).
 - `pdfjs-dist` npm package (`~4.0.x`) bundled with its worker as a
   same-origin asset under `public/pdf-worker/`. Worker URL passed to
   `pdfjsLib.GlobalWorkerOptions.workerSrc` at runtime.
@@ -658,18 +655,30 @@ schema assertions).
       For each fixture: round-trip Mermaid₀ → drawio → Mermaid₁ and
       assert `canonicalize(Mermaid₁) === canonicalize(Mermaid₀)`, where
       `canonicalize` is a single implementation in
-      `lib/converters/canonical.ts`:
+      `lib/converters/canonical.ts`. The operations applied (the order
+      below is the **effective** order; the implementation may
+      interleave when needed for fixed-point convergence — see note):
       1. Strip leading/trailing whitespace from each line.
       2. Drop comment lines (`%%` prefix) and empty lines.
-      3. Replace every node identifier with a stable id derived
+      3. Split chained edges (`A --> B --> C`) into single-pair lines
+         so chain-vs-split forms canonicalize identically. The
+         drawio round-trip emits a separate `<mxCell>` per edge, so
+         the inverse never reproduces a chain; the normalizer
+         collapses the two surface forms.
+      4. For unordered constructs (`classDef` block ordering,
+         `subgraph` member ordering where Mermaid syntax does not
+         specify order) sort by stringified node id.
+      5. Replace every node identifier with a stable id derived
          from the alphabetical order of FIRST occurrence
          (`A, B, C, …`). The same renaming applied consistently to
          both inputs preserves graph isomorphism without anchoring
          to original ids.
-      4. For unordered constructs (`classDef` block ordering,
-         `subgraph` member ordering where Mermaid syntax does not
-         specify order) sort by stringified node id.
-      5. Return the joined string.
+      6. Re-apply step 4 after step 5 (sort is unstable under
+         remapping when sort-keys depend on identifiers).
+      7. Return the joined string.
+      Note: this is sort→remap→sort to ensure idempotence; a
+      single-pass sort-then-remap can yield non-equal canonicals
+      for graph-isomorphic inputs.
       Two Mermaid texts are equivalent iff their canonical forms
       are byte-equal. The implementation lives in `canonical.ts`
       and is itself tested by `canonical.test.ts` against hand-picked
