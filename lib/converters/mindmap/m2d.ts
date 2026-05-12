@@ -22,12 +22,10 @@
  *   default            → rounded=1
  *   id(Round)          → rounded=1;arcSize=40
  *   id((Circle))       → ellipse;rounded=1
- *   id[Square]         → rounded=0 (the only non-rounded variant —
- *                        retained as a distinct shape per the K3a
- *                        notes column even though it conflicts with
- *                        the row's headline "rounded=1" — the
- *                        rounded=1 is the family default and per-shape
- *                        overrides apply)
+ *   id[Square]         → shape=mxgraph.basic.rectangle;rounded=1
+ *                        (keeps the K3a family baseline rounded=1;
+ *                        the square form is disambiguated on round-trip
+ *                        via `data-tw-shape='square'`)
  *   id{{Hex}}          → shape=hexagon;rounded=1
  *   id))Cloud((        → shape=cloud;rounded=1
  *   id)Bang(           → shape=mxgraph.cisco.misc.lightning_bolt;rounded=1
