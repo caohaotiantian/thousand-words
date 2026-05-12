@@ -56,21 +56,24 @@ describe('converter registry', () => {
     // Phase 7 ships `flowchart` (+ `graph` alias) in the default registry.
     expect(isConverterImplemented('flowchart')).toBe(true);
     expect(isConverterImplemented('graph')).toBe(true);
-    // Phase 17 ships `block-beta`; `architecture-beta` is graph-like
-    // but its converter is not yet shipped (Phase 18).
+    // Phase 17 ships `block-beta`; Phase 18 ships `architecture-beta`
+    // (the final graph-like converter — every graph-like row of T1 is
+    // now shipped). Use a synthetic non-implemented token to keep the
+    // false-case assertion shape stable.
     expect(isConverterImplemented('mindmap')).toBe(true);
     expect(isConverterImplemented('gitGraph')).toBe(true);
     expect(isConverterImplemented('block-beta')).toBe(true);
-    expect(isConverterImplemented('architecture-beta')).toBe(false);
+    expect(isConverterImplemented('architecture-beta')).toBe(true);
+    expect(isConverterImplemented('flubdiagram' as DiagramType)).toBe(false);
 
     // Inject a fixture registry to verify the parameter override path.
     const reg = {
-      implemented: new Set<DiagramType>(['architecture-beta']),
+      implemented: new Set<DiagramType>(['flubdiagram' as DiagramType]),
       getConverter: () => {
         throw new Error('not used in this assertion');
       },
     };
-    expect(isConverterImplemented('architecture-beta', reg)).toBe(true);
+    expect(isConverterImplemented('flubdiagram' as DiagramType, reg)).toBe(true);
     expect(isConverterImplemented('flowchart', reg)).toBe(false);
   });
 
@@ -86,6 +89,8 @@ describe('converter registry', () => {
     // Phase 15: `mindmap/` registers `mindmap`.
     // Phase 16: `gitGraph/` registers `gitGraph`.
     // Phase 17: `block-beta/` registers `block-beta`.
+    // Phase 18: `architecture-beta/` registers `architecture-beta`
+    //           (the final graph-like converter).
     expect(expected).toEqual(
       new Set<DiagramType>([
         'flowchart',
@@ -103,6 +108,7 @@ describe('converter registry', () => {
         'mindmap',
         'gitGraph',
         'block-beta',
+        'architecture-beta',
       ]),
     );
     expect(DEFAULT_REGISTRY.implemented).toEqual(expected);

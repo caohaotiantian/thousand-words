@@ -391,6 +391,9 @@ export function canonicalize(mermaid: string): string {
   if (lines.length > 0 && lines[0] === 'block-beta') {
     return canonicalizeBlockBeta(lines);
   }
+  if (lines.length > 0 && lines[0] === 'architecture-beta') {
+    return canonicalizeArchitectureBeta(lines);
+  }
 
   // Step 2b: rewrite in-arrow labelled edges to the pipe-after form so
   // every labelled edge has the same surface syntax.
@@ -1686,5 +1689,135 @@ function canonicalizeBlockBeta(lines: string[]): string {
       out.push(tokenParts.join(' '));
     }
   }
+  return out.join('\n');
+}
+
+// ─── architecture-beta canonical branch ─────────────────────────────────────
+
+/**
+ * architecture-beta canonical form (design §K3a architecture-beta row,
+ * §A6, Phase 18).
+ *
+ * Goals (per Phase 18 directive):
+ *  - Sort `service`/`group` declarations within the same level by id
+ *    (declarations are unordered facts about which nodes exist).
+ *  - Preserve connection (`A:R -- L:B` / `A:R --> L:B`) order — these
+ *    are directional facts whose source order is meaningful for the
+ *    reader even though reordering them doesn't change diagram meaning.
+ *  - Apply identifier remapping (services and groups have user ids).
+ *  - Drop comments/blanks; trim whitespace (already done by caller).
+ *  - Preserve icon name verbatim (a service's icon is part of its
+ *    identity, including unknown names — round-trip via `data-tw-icon`).
+ *
+ * Implementation: walk lines, collect ids in first-occurrence order
+ * (declarations contribute first, then connection endpoints), remap,
+ * partition into declarations vs connections, sort declarations by
+ * remapped id within the (group-decls, top-level-services,
+ * in-group-services) buckets, append connections in source order.
+ */
+function canonicalizeArchitectureBeta(lines: string[]): string {
+  const archReserved = new Set<string>(['architecture-beta', 'service', 'group', 'in']);
+  const collected: string[] = [];
+  const seen = new Set<string>();
+
+  function recordId(tok: string): void {
+    if (archReserved.has(tok)) return;
+    if (seen.has(tok)) return;
+    seen.add(tok);
+    collected.push(tok);
+  }
+
+  const nodeRe = /^(service|group)\s+([A-Za-z0-9_-]+)(?:\(([^)]*)\))?(?:\[([^\]]*)\])?(?:\s+in\s+([A-Za-z0-9_-]+))?\s*$/;
+  const connRe = /^([A-Za-z0-9_-]+):([LRTB])\s*(-->|--)\s*([LRTB]):([A-Za-z0-9_-]+)\s*$/;
+
+  for (const line of lines) {
+    if (line === 'architecture-beta') continue;
+    const nm = nodeRe.exec(line);
+    if (nm) {
+      recordId(nm[2]);
+      if (nm[5] !== undefined) recordId(nm[5]);
+      continue;
+    }
+    const cm = connRe.exec(line);
+    if (cm) {
+      recordId(cm[1]);
+      recordId(cm[5]);
+      continue;
+    }
+  }
+
+  const map = new Map<string, string>();
+  collected.forEach((tok, idx) => map.set(tok, nthIdentifier(idx)));
+
+  function remap(tok: string): string {
+    return map.get(tok) ?? tok;
+  }
+
+  // Bucket declarations and connections. Within declarations, separate
+  // groups, top-level services, and in-group services; sort each by
+  // remapped id so unordered facts collapse to a canonical order.
+  interface NodeDecl {
+    kind: 'service' | 'group';
+    id: string;
+    icon: string;
+    label: string;
+    inGroup: string | null;
+  }
+  const groupDecls: NodeDecl[] = [];
+  const topServiceDecls: NodeDecl[] = [];
+  const inGroupServiceDecls: NodeDecl[] = [];
+  const connLines: string[] = [];
+
+  for (const line of lines) {
+    if (line === 'architecture-beta') continue;
+    const nm = nodeRe.exec(line);
+    if (nm) {
+      const kind = nm[1] as 'service' | 'group';
+      const id = remap(nm[2]);
+      const icon = (nm[3] ?? '').trim();
+      const label = (nm[4] ?? '').trim();
+      const inGroup = nm[5] !== undefined ? remap(nm[5]) : null;
+      const decl: NodeDecl = { kind, id, icon, label, inGroup };
+      if (kind === 'group') groupDecls.push(decl);
+      else if (inGroup !== null) inGroupServiceDecls.push(decl);
+      else topServiceDecls.push(decl);
+      continue;
+    }
+    const cm = connRe.exec(line);
+    if (cm) {
+      const src = remap(cm[1]);
+      const sideFrom = cm[2];
+      const arrow = cm[3];
+      const sideTo = cm[4];
+      const tgt = remap(cm[5]);
+      connLines.push(`${src}:${sideFrom} ${arrow} ${sideTo}:${tgt}`);
+      continue;
+    }
+    // Unknown line — preserve verbatim after id remapping (best effort).
+    connLines.push(line);
+  }
+
+  function emitDecl(d: NodeDecl): string {
+    const iconPart = d.icon.length > 0 ? `(${d.icon})` : '';
+    const labelPart = d.label.length > 0 ? `[${d.label}]` : '';
+    if (d.kind === 'group') {
+      return `group ${d.id}${iconPart}${labelPart}`;
+    }
+    const inPart = d.inGroup !== null ? ` in ${d.inGroup}` : '';
+    return `service ${d.id}${iconPart}${labelPart}${inPart}`;
+  }
+
+  groupDecls.sort((a, b) => a.id.localeCompare(b.id));
+  topServiceDecls.sort((a, b) => a.id.localeCompare(b.id));
+  inGroupServiceDecls.sort((a, b) => {
+    const k = (a.inGroup ?? '').localeCompare(b.inGroup ?? '');
+    return k !== 0 ? k : a.id.localeCompare(b.id);
+  });
+
+  const out: string[] = ['architecture-beta'];
+  for (const d of groupDecls) out.push(emitDecl(d));
+  for (const d of topServiceDecls) out.push(emitDecl(d));
+  for (const d of inGroupServiceDecls) out.push(emitDecl(d));
+  for (const c of connLines) out.push(c);
   return out.join('\n');
 }

@@ -1,0 +1,4 @@
+architecture-beta
+  service client(internet)[Client]
+  service api(service)[API]
+  client:R --> L:api

@@ -1,0 +1,5 @@
+architecture-beta
+  group api(cloud)[API Layer]
+  service db(database)[Database] in api
+  service cache1(cache)[Cache] in api
+  db:R -- L:cache1
