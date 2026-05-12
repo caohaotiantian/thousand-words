@@ -74,16 +74,28 @@ async function postOnce(
   apiKey: string,
   body: AnthropicRequestBody,
 ): Promise<string> {
-  const response = await fetch(url, {
-    method: 'POST',
-    headers: {
-      'content-type': 'application/json',
-      'x-api-key': apiKey,
-      'anthropic-version': '2023-06-01',
-      'anthropic-dangerous-direct-browser-access': 'true',
-    },
-    body: JSON.stringify(body),
-  });
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-api-key': apiKey,
+        'anthropic-version': '2023-06-01',
+        'anthropic-dangerous-direct-browser-access': 'true',
+      },
+      body: JSON.stringify(body),
+    });
+  } catch (err) {
+    // Browser fetch threw before getting a response: CORS preflight failed,
+    // CSP blocked the connection, DNS / network unreachable, or the URL is
+    // malformed. Wrap with the target so the UI can surface it.
+    const detail = err instanceof Error ? err.message : String(err);
+    throw new ProviderError(
+      'network',
+      `Could not reach ${url}: ${detail}. Check the base URL in the provider config, CSP, and network reachability.`,
+    );
+  }
 
   // Parse body once; both success and error paths read it.
   const parsed: unknown = await response.json();

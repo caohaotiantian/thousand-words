@@ -60,14 +60,23 @@ async function postOnce(
   apiKey: string,
   body: OpenAIRequestBody,
 ): Promise<{ content: string; finishReason: string }> {
-  const response = await fetch(url, {
-    method: 'POST',
-    headers: {
-      'content-type': 'application/json',
-      authorization: `Bearer ${apiKey}`,
-    },
-    body: JSON.stringify(body),
-  });
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify(body),
+    });
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    throw new ProviderError(
+      'network',
+      `Could not reach ${url}: ${detail}. Check the base URL in the provider config, CSP, and network reachability.`,
+    );
+  }
 
   const parsed: unknown = await response.json();
 
