@@ -56,19 +56,20 @@ describe('converter registry', () => {
     // Phase 7 ships `flowchart` (+ `graph` alias) in the default registry.
     expect(isConverterImplemented('flowchart')).toBe(true);
     expect(isConverterImplemented('graph')).toBe(true);
-    // Phase 15 ships `mindmap`; `gitGraph` is graph-like but its
-    // converter is not yet shipped (Phase 16).
+    // Phase 16 ships `gitGraph`; `block-beta` is graph-like but its
+    // converter is not yet shipped (Phase 17).
     expect(isConverterImplemented('mindmap')).toBe(true);
-    expect(isConverterImplemented('gitGraph')).toBe(false);
+    expect(isConverterImplemented('gitGraph')).toBe(true);
+    expect(isConverterImplemented('block-beta')).toBe(false);
 
     // Inject a fixture registry to verify the parameter override path.
     const reg = {
-      implemented: new Set<DiagramType>(['gitGraph']),
+      implemented: new Set<DiagramType>(['block-beta']),
       getConverter: () => {
         throw new Error('not used in this assertion');
       },
     };
-    expect(isConverterImplemented('gitGraph', reg)).toBe(true);
+    expect(isConverterImplemented('block-beta', reg)).toBe(true);
     expect(isConverterImplemented('flowchart', reg)).toBe(false);
   });
 
@@ -82,6 +83,7 @@ describe('converter registry', () => {
     // Phase 13: `erDiagram/` registers `erDiagram`.
     // Phase 14: `c4/` registers all five C4 variants in one folder.
     // Phase 15: `mindmap/` registers `mindmap`.
+    // Phase 16: `gitGraph/` registers `gitGraph`.
     expect(expected).toEqual(
       new Set<DiagramType>([
         'flowchart',
@@ -97,6 +99,7 @@ describe('converter registry', () => {
         'C4Dynamic',
         'C4Deployment',
         'mindmap',
+        'gitGraph',
       ]),
     );
     expect(DEFAULT_REGISTRY.implemented).toEqual(expected);

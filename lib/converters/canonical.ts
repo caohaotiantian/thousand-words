@@ -385,6 +385,9 @@ export function canonicalize(mermaid: string): string {
   ) {
     return canonicalizeC4(lines);
   }
+  if (lines.length > 0 && lines[0] === 'gitGraph') {
+    return canonicalizeGitGraph(lines);
+  }
 
   // Step 2b: rewrite in-arrow labelled edges to the pipe-after form so
   // every labelled edge has the same surface syntax.
@@ -1384,4 +1387,120 @@ function canonicalizeMindmap(rawLines: string[]): string {
   }
   if (root !== null) walk(root, 1);
   return out.join('\n');
+}
+
+// ─── gitGraph canonical branch ──────────────────────────────────────────────
+
+/**
+ * gitGraph canonical form (design §K3a gitGraph row, §A6).
+ *
+ * gitGraph is strictly time-ordered: `commit`, `branch X`, `checkout
+ * X`, `merge X` directives execute against a stack-like model and
+ * their interleaved order IS the diagram's meaning. The canonical
+ * pipeline therefore:
+ *  - Drops comment and blank lines (already done by the caller before
+ *    dispatch).
+ *  - Trims whitespace (already done by the caller).
+ *  - Normalises every `commit ...` and `merge ...` line to a compact
+ *    canonical surface form:
+ *      * `commit` (no id, no tag, no type)
+ *      * `commit id: "X"` (explicit id, no tag)
+ *      * `commit tag: "T"` (no id, only tag)
+ *      * `commit id: "X" tag: "T"` (both)
+ *      * `merge X` (bare merge — id/tag clauses on merges are
+ *        dropped to keep the canonical form stable; m2d drops them
+ *        too, so the round-trip output is invariant under this).
+ *    The `type:` modifier is dropped (it's a visual hint that m2d
+ *    records in notes[] only).
+ *  - PRESERVES the source order of all directives — never sorts.
+ *
+ * Identifier remapping: NOT applied. Commit ids and branch names are
+ * meaningful labels (often referencing real git history); remapping
+ * would obscure diffs without buying equivalence the round-trip
+ * doesn't already provide.
+ */
+function canonicalizeGitGraph(lines: string[]): string {
+  const out: string[] = ['gitGraph'];
+  for (let i = 1; i < lines.length; i++) {
+    const line = lines[i];
+    if (line === 'gitGraph') continue;
+
+    // Commit directive — extract id / tag and re-emit canonically.
+    const commitMatch = /^commit\b\s*(.*)$/.exec(line);
+    if (commitMatch) {
+      const clauses = parseGitGraphCommitClauses(commitMatch[1]);
+      const parts: string[] = ['commit'];
+      if (clauses.id !== null) parts.push(`id: "${clauses.id}"`);
+      if (clauses.tag !== null) parts.push(`tag: "${clauses.tag}"`);
+      out.push(parts.join(' '));
+      continue;
+    }
+
+    // Merge directive — keep only the source branch (drop id/tag).
+    const mergeMatch = /^merge\s+(\S+)/.exec(line);
+    if (mergeMatch) {
+      out.push(`merge ${mergeMatch[1]}`);
+      continue;
+    }
+
+    // Branch directive — pass through verbatim (the bare branch name
+    // is the canonical surface form).
+    const branchMatch = /^branch\s+(\S+)\s*$/.exec(line);
+    if (branchMatch) {
+      out.push(`branch ${branchMatch[1]}`);
+      continue;
+    }
+
+    // Checkout directive — pass through verbatim.
+    const checkoutMatch = /^checkout\s+(\S+)\s*$/.exec(line);
+    if (checkoutMatch) {
+      out.push(`checkout ${checkoutMatch[1]}`);
+      continue;
+    }
+
+    // cherry-pick / orientation — these are advanced constructs that
+    // both m2d and d2m drop. The canonical form drops them too so two
+    // diagrams that differ only in their advanced-construct directives
+    // canonicalize equal.
+    if (/^cherry-pick\b/.test(line)) continue;
+    if (/^orientation\b/.test(line)) continue;
+
+    // Unknown — drop silently for canonical purposes.
+  }
+  return out.join('\n');
+}
+
+/**
+ * Same clause-parser as m2d.ts. Lifted here so canonical.ts doesn't
+ * import from a converter folder (canonical.ts is the only normaliser
+ * and stays self-contained).
+ */
+function parseGitGraphCommitClauses(rest: string): {
+  id: string | null;
+  tag: string | null;
+} {
+  let id: string | null = null;
+  let tag: string | null = null;
+  let s = rest.trim();
+  for (let safety = 0; safety < 8 && s.length > 0; safety++) {
+    const idMatch = /^id:\s*"([^"]*)"\s*/.exec(s);
+    if (idMatch) {
+      id = idMatch[1];
+      s = s.slice(idMatch[0].length);
+      continue;
+    }
+    const tagMatch = /^tag:\s*"([^"]*)"\s*/.exec(s);
+    if (tagMatch) {
+      tag = tagMatch[1];
+      s = s.slice(tagMatch[0].length);
+      continue;
+    }
+    const typeMatch = /^type:\s*\w+\s*/.exec(s);
+    if (typeMatch) {
+      s = s.slice(typeMatch[0].length);
+      continue;
+    }
+    break;
+  }
+  return { id, tag };
 }
