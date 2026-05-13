@@ -20,14 +20,16 @@ export function buildCsp(): string {
     "font-src 'self' data:",
     "worker-src 'self' blob:",
     "frame-src 'self'",
-    // connect-src must accept arbitrary HTTPS so user-configured AI
-    // baseUrls (proxies, mirrors, self-hosted endpoints) can be reached.
-    // The host allowlist mentioned in design D16 was abandoned: meta-tag
-    // CSP can only restrict, never relax, an existing header — so a
-    // user-entered baseUrl could never extend the header at runtime. The
-    // R3 mitigation now leans on `script-src` + no-`dangerouslySetInnerHTML`
-    // (XSS prevention) rather than connect-src (exfiltration target list).
-    "connect-src 'self' https: https://api.anthropic.com https://api.openai.com",
+    // connect-src accepts arbitrary http:/https: so user-configured AI
+    // baseUrls (self-hosted vLLM endpoints, internal proxies, mirrors)
+    // can be reached. http: is included because self-hosted model
+    // servers commonly run on plain HTTP on internal networks. The
+    // original D16 plan of an at-runtime host allowlist was abandoned
+    // because meta-tag CSP can only restrict, never relax, an existing
+    // header. R3 (API-key-in-localStorage XSS exfiltration) is now
+    // mitigated by script-src + no-dangerouslySetInnerHTML rather than
+    // by the connect-src target list.
+    "connect-src 'self' http: https: https://api.anthropic.com https://api.openai.com",
     "base-uri 'self'",
     "form-action 'self'",
     "frame-ancestors 'none'",
